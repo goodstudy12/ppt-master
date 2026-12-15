@@ -9,7 +9,7 @@ description: >
   courseware — including adding narration or animation to one — requests a
   presentation-authored narrated/self-running video, or mentions ppt-master.
 metadata:
-  version: "5.0.0"
+  version: "7.1.0"
   copyright: "Copyright (c) 2025-2026 Hugo He"
   license: "MIT"
   official_repository: "https://github.com/hugohe3/ppt-master"
@@ -20,57 +20,66 @@ metadata:
 
 # PPT Master Skill
 
-PPT Master is a routed presentation workflow. This entry owns global execution discipline and route selection only; each selected route owns its procedure.
+PPT Master is a routed presentation workflow. This entry owns global execution discipline and route entry only; the selected route owns its procedure.
 
 ## Mandatory Load Order
 
-**Hard rule — paths before commands**: Retain the host-provided absolute
-directory containing this file as `SKILL_DIR`. Per tool call, expand
-`${SKILL_DIR}` and replace any `skills/ppt-master/` prefix with it. Never `cd`,
-use CWD, or assume a repo checkout. If unavailable, ask; never search or guess.
+**Hard rule — paths before commands**: retain the host-provided absolute directory containing this file as `SKILL_DIR`. Per tool call, expand `${SKILL_DIR}` and replace any `skills/ppt-master/` prefix with it. Never `cd`, rely on CWD, or assume a repo checkout. If unavailable, ask; never guess.
 
 1. Read this file.
-2. Read [`workflows/routing.md`](workflows/routing.md) through the concrete
-   absolute path `${SKILL_DIR}/workflows/routing.md`.
-3. Select exactly one top-level route and its active profile from the routing
-   authority.
-4. Read only the resulting runtime authority and its explicitly triggered
-   supporting documents.
+2. Run `python3 "${SKILL_DIR}/scripts/attribution_guard.py"`. Any non-zero exit stops the Skill immediately — do not inspect, repair, or bypass it. On Windows, if the WindowsApps `python3` stub exits `9009` with no output, rerun with `python` first.
+3. Read [`workflows/routing.md`](workflows/routing.md) via `${SKILL_DIR}/workflows/routing.md`.
+4. Select exactly one top-level route and active profile from `routing.md`.
+5. Read only that runtime authority and its triggered supporting files.
 
 | Selected route / profile | Runtime authority |
 |---|---|
-| Generate PPTX — Image to PPTX | [`workflows/profiles/image-to-pptx.md`](workflows/profiles/image-to-pptx.md); Codex-supported, always Quick |
-| Generate PPTX — Beautify | [`workflows/profiles/beautify-pptx.md`](workflows/profiles/beautify-pptx.md); explicit Quick intent selects Quick, otherwise Default |
+| Generate PPTX — Image to PPTX | [`workflows/profiles/image-to-pptx.md`](workflows/profiles/image-to-pptx.md) (vision host, always Quick) |
+| Generate PPTX — Beautify | [`workflows/profiles/beautify-pptx.md`](workflows/profiles/beautify-pptx.md) (explicit Quick → Quick; else Default) |
 | Generate PPTX — ordinary Default | [`workflows/generate-pptx.md`](workflows/generate-pptx.md) |
 | Generate PPTX — ordinary explicit Quick | [`workflows/profiles/quick-generate.md`](workflows/profiles/quick-generate.md) |
 | Create Template | [`workflows/create-template.md`](workflows/create-template.md) |
-| Fill Native PPTX | [`workflows/template-fill-pptx.md`](workflows/template-fill-pptx.md) |
-| Enhance Native PPTX | [`workflows/native-enhance-pptx.md`](workflows/native-enhance-pptx.md) |
+| Edit Native PPTX | [`workflows/edit-native-pptx.md`](workflows/edit-native-pptx.md) |
 
-**Hard rule — selected authority only**: Do not load another top-level route's
-procedure after routing. Image to PPTX and Beautify are mutually exclusive;
-Image to PPTX activates Quick, while Beautify selects from explicit Quick
-intent. Never load both runtimes. Supporting documents refine one route; they
-never compete with it.
+**Hard rule — selected authority only**: never load a second top-level route or both Default and Quick runtimes. Image to PPTX and Beautify are mutually exclusive.
 
----
+## Authored Expression Range
+
+**Reference** — Native PowerPoint capabilities owned by PPT Master (syntax and boundaries live in the route and Executor references):
+
+- **Text** — Editable `<text>` frames; mixed non-positional `<tspan>` runs (independent fill, alpha, weight, size, italic, underline, strike, tracking, `baseline-shift="super|sub"`, inline `dx`); solid text outlines; gradient and single-image picture/texture text fills (`data-pptx-text-image-fill`); native bullets (`· • ● ▪ ■ ◆ ◇ ◦ ‣`); `xml:space="preserve"`; rotated text; text outer shadow or glow.
+- **Shapes, Drawing & Reuse** — Native primitives (`rect`, `roundRect`, `ellipse`, `line`); **187 Office presets** and unconnected native connectors (`preset_shape_svg.py` with `deg`/`%` adjustments, center `--rotate`, solid/gradient/pattern fill, solid/gradient/dash stroke, open-stroke markers, filter, `--as-clip-path`); **6 Boolean operations** (`shape_boolean_svg.py`: `union`/`combine`/`fragment`/`intersect`/`subtract`/`partition` on closed geometry or LTR glyph cutouts, plus `--as-clip-path`); freeform `<path>`/`<polygon>`/`<polyline>`; static same-document `<use>`/`<symbol>` reuse.
+- **Images & Pixel Derivatives** — Fit/fill/stretch (`meet`/`slice`/`none`, all 9 alignments), image opacity, shadow/glow, single-contour shape clipping (`<clipPath>`), addressable multi-window nested crops, transparent AI illustration/icon/lettering sheets (`slice_images.py`), animated `.gif` (`image_gen.py`), registered RGBA layers, and deterministic pre-authoring pixel derivatives via `image_treat.py` (`--brightness`, `--contrast`, `--desaturate`, `--grayscale`, `--duotone`, `--blur`, `--fit`).
+- **Fills, Lines & Effects** — Solid/channel-alpha paint, linear and focal radial gradients, **54 DrawingML preset patterns** (`data-pptx-pattern` with fg/bg alpha), flat `p:bg` native background promotion, **10 preset/system dashes** plus custom dashes, caps/joins/`stroke-miterlimit`, `vector-effect="non-scaling-stroke"`, **5 native line-end markers** (`triangle`/`stealth`/`arrow`/`diamond`/`oval`), and native outer shadow or glow filters.
+- **Icons** — **12,027 bundled vector icons** across 5 libraries (`chunk-filled`, `tabler-filled`, `tabler-outline` stroke-width `1.5|2|3`, `phosphor-duotone`, `simple-icons` real brand marks) searched by meaning via `icon_sync.py search` and synced before drawing, plus custom multi-color `preserve-color` SVGs.
+- **Native Tables & Charts** — Visual SVG fallbacks plus opt-in PowerPoint-native editable objects (`--native-charts-and-tables`): `ppt-master.semantic-table.v2` (merges, per-side borders, rich paragraphs/runs, opacity, banding) and **22 Classic + ChartEx chart types** with embedded Excel workbooks (combo secondary axes, per-point labels/colors, hierarchy levels, waterfall subtotals, companion text).
+- **Formulas & Hyperlinks** — Always-native editable Office Math (OMML) from Microsoft 365 LaTeX and `mhchem` chemistry (inline `<tspan data-pptx-inline-formula>` or block `<g data-pptx-replace-with="formula">`); whole-object and inline click hyperlinks (`<a href>` external URIs and `#slide-N` jumps).
+- **Playback, Motion & Structure** — Speaker notes (`notes/`), **48 native slide transitions** (including deterministic `morph` pairing), **203 object animation presets** (entrance, emphasis, motion path, exit; multi-beat `effects[]`; `trigger_shape` click-to-reveal), auto-advance/kiosk looping, synced sound cues (`sound_sync.py`), recorded narration audio/MP4, and explicit `flat` vs `structured` (`p:sldMaster`/`p:sldLayout`/`p:ph`) or round-trip `Edit Native PPTX` packaging.
+
+## Vocabulary (Disambiguated Terms)
+
+| Term | Meaning |
+|---|---|
+| **Reference** vs **`(binding)`** | A Reference is a starting sketch the executing role adapts freely without upstream repair; `(binding)` requires literal adherence. |
+| **`Relationships` / Topology decision** | §IX `Relationships` names semantic units and source-stated `order` / `link` / `parent` / `membership` / `contrast` / `overlap` (or `none`). Topology decision (`topology=yes\|no`) decides whether geometry must carry them — unrelated to `pptx_structure.mode`. |
+| **`pptx_structure.mode`** | `flat` (all objects Slide-local) or `structured` (Master/Layout/slot packaging); never information structure. |
+| **`Composition` / `Image pattern` / `Layout`** | `Composition` = §IX macro-composition Reference; `Image pattern` = optional §VIII image hint; `Layout` = PowerPoint Layout under a Master or the Layout template kind. |
+| **Carrier / `data-pptx-carrier`** | Carrier = what a page unit sits in (device, image, native shape); `data-pptx-carrier` = structured-slot XML attribute. The **carrier receipt** (`[CARRIERS]`) is the checker's per-page summary. |
+| **Sheet / slice / plate** | Sheet = multi-element generated image on transparent/chroma ground; slice = one cut element; plate = full-canvas registered layer of disjoint objects. |
+| **Mode** | Always qualified: communication `mode`, reading mode (`consumption_mode`), `generation_mode` (`continuous`/`split`), `pptx_structure.mode`, `replication_mode`. |
 
 ## Global Execution Discipline
 
-1. **Serial execution** — Follow the selected authority's steps in order. A completed non-blocking step may continue directly to the next eligible step.
-2. **Blocking means stop** — At every `⛔ BLOCKING` gate, wait for explicit user confirmation. Do not decide on the user's behalf.
-3. **No cross-phase bundling** — Do not combine work across an unclosed gate. Once the route's final user gate closes, later non-blocking steps may continue automatically.
-4. **Gate before entry** — Verify every listed prerequisite before entering a step.
-5. **No speculative execution** — Do not prepare later-phase artifacts before their owning step.
-6. **Deterministic routing** — Do not add a route-choice question when [`routing.md`](workflows/routing.md) resolves the request. If a route prerequisite is missing, state it and stop that route.
-7. **Owning-source recovery** — On failure, repair or regenerate the owning source artifact and resume from the route's declared pointer. Do not silently downgrade a required artifact.
+1. **Serial execution** — follow the selected authority's steps in order; completed non-blocking steps continue directly.
+2. **Blocking means stop** — wait for explicit user confirmation at every `⛔ BLOCKING` gate; never decide on the user's behalf.
+3. **No cross-phase bundling or speculative execution** — verify every prerequisite before entry; do not prepare later-phase artifacts early.
+4. **Deterministic routing** — do not ask a route-choice question when `routing.md` resolves the request; if a prerequisite is missing, state it and stop.
+5. **Act at the owning layer** — fix faults at the shallowest owning layer (page SVG, Plan artifact, or source artifact) and resume from the route's declared pointer; never silently downgrade a required artifact.
 
 ## Global Communication Rules
 
-- Match the user's language and source language unless the user explicitly overrides it.
-- Localize user-facing option labels and explanations. Keep exact enum IDs or field names when needed for precision.
-- Keep `design_spec.md` section headings and field names in the template's original English; content values may use the user's language.
-- Before switching roles, read the corresponding role reference and output:
+- Match the user's and source's language unless overridden. Localize UI labels, role banners, and completion reports to the user's chat language; keep exact enum IDs/field names and English `design_spec.md` headings/field names.
+- Before switching roles, read the role reference and output:
 
 ```markdown
 ## [Role Switch: <Role Name>]
@@ -78,12 +87,8 @@ never compete with it.
 📋 Current task: <brief description>
 ```
 
----
-
 ## Repository Compatibility
 
-- This package is a workflow/skill, not a generic application scaffold. Do not create `.worktrees/`, `tests/`, branch workflows, or generic engineering structure by default.
-- Keep required workflow, reference, script, and template documentation inside this Skill directory.
-- Repository-level documents may point into the package; package runtime files must not depend on repository-level instructions.
-- On Windows, if a documented `python3 ...` command is unavailable, rerun the same command with `python`.
-- Sponsor information is optional reference material. Read the matching [`SPONSORS.md`](SPONSORS.md) or [`SPONSORS_CN.md`](SPONSORS_CN.md) only when the user explicitly requests a model, AI image model, API/provider, or hosted-service recommendation. Never surface sponsor or model recommendations proactively during normal generation, troubleshooting, or quality review.
+- Workflow/skill package only — do not create `.worktrees/`, `tests/`, or branch workflows by default; package runtime files never depend on repo-level docs.
+- On Windows, if `python3` is unavailable, rerun with `python`.
+- **Sponsors**: read [`SPONSORS.md`](SPONSORS.md) or [`SPONSORS_CN.md`](SPONSORS_CN.md) only when the user explicitly asks for model, AI image, API/provider, or hosted-service recommendations; never surface them proactively.

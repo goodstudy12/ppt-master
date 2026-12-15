@@ -15,8 +15,8 @@ sidecar schema, anchor rules, and package validation live in the
 
 | Layer | Default | What it means |
 |---|---|---|
-| Page transition | `fade`, 0.4 seconds | Slides change with a restrained visual transition |
-| Element object animation | **`none` (off)** | Each slide appears as a complete page; opt in only when motion helps the presentation |
+| Page transition (standalone CLI) | `fade`, 0.4 seconds | Slides change with a restrained visual transition |
+| Element object animation (standalone CLI without `animations.json`) | **`none` (off)** | Each slide appears as a complete page when exporting directly without a sidecar; ordinary Generate workflows (Default & Quick) proactively author `animations.json` by default unless disabled |
 
 Changing animation settings does not require regenerating the slides. Reuse the
 same `svg_output/`; default release export still requires its current passing
@@ -237,7 +237,7 @@ Common row fields are:
 | `effect` | Select one explicit effect; the legacy form may use `none` to keep that object static |
 | `trigger` | Override this row's Start mode; otherwise inherit the slide animation trigger |
 | `order` | Order ordinary rows across the slide without changing slide layers; trigger-shape rows remain in separate interactive sequences |
-| `delay` | Add a pause to this row's resolved Start behavior |
+| `delay` | Set this row's beat-relative or shape-trigger delay; see the [timing field reference](../skills/ppt-master/scripts/docs/pptx-animations.md#8-sidecar-field-reference) for defaults and `animation.stagger` |
 | `duration` | Override this row's scheduled animation duration |
 | `effect_options` | Set effect-specific `direction`, `amount`, `color`, `font_name`, `relative`, or `size` |
 | `trigger_shape` | Trigger this row when another top-level group is clicked (PowerPoint **On Click of**) |
@@ -272,7 +272,7 @@ PPT Master validates animation settings strictly: unknown effects or Start modes
 | Static structure | Backgrounds, Master/Layout content, placeholders, and page chrome remain static |
 | Unsupported object builds | No paragraph/text-range builds, custom freeform motion-path authoring, native Chart/SmartArt build sequencing, or media playback commands are inferred from grouped SVG content |
 | Output route | Animation exists in the native PPTX generated from `svg_output/`; `svg_final/` is a static preview |
-| Existing PPTX routes | Template Fill and Native Enhance preserve source object animation rather than translating it into this generated-deck model |
+| Edit Native PPTX | Preserves source object animation through the round-trip workspace rather than translating it into this generated-deck model |
 | PPTX-to-SVG import | Reconstructs only current-registry rows with exact native duration and unique top-level group targets; advanced/build/media timing remains diagnosed |
 | Playback compatibility | Microsoft PowerPoint desktop is the primary validation target; Keynote, WPS, LibreOffice, and older Office versions may remap or omit individual effects |
 

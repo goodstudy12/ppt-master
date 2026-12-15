@@ -27,7 +27,19 @@ from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 from native_payloads import NativePayloadError, hydrate_native_payload_refs
+from pptx_workspace import (
+    NATIVE_STRUCTURE_PATH,
+    SOURCE_PPTX_PATH,
+)
 from slide_roster import discover_slide_svgs
+from svg_authoring_contract import canonical_authoring_errors
+from svg_authoring_view import (
+    SEMANTIC_OBJECT_ATTRIBUTE,
+    SEMANTIC_SHAPE_KIND,
+    preset_preview_matches_carrier,
+    semantic_shape_foreign_children,
+    semantic_shape_text_component,
+)
 
 from . import svg_contracts
 from .xml_support import (
@@ -41,11 +53,15 @@ try:
     from project_utils import (
         CANVAS_FORMATS,
         validate_communication_trace,
+        validate_outline_hyperlinks,
+        validate_outline_roster,
     )
 except ImportError:
     print("Warning: Unable to import project_utils")
     CANVAS_FORMATS = {}
     validate_communication_trace = None
+    validate_outline_hyperlinks = None
+    validate_outline_roster = None
 
 from svg_to_pptx.canvas_contract import (
     CanvasContractError,
@@ -64,6 +80,7 @@ except ImportError:
 
 try:
     from svg_to_pptx.animation_config import (
+        effective_top_level as _effective_top_level,
         load_animation_config as _load_animation_config,
         usable_animation_group_id as _usable_animation_group_id,
         validate_animation_config as _validate_animation_config,
@@ -71,6 +88,7 @@ try:
         validate_transition_config as _validate_transition_config,
     )
 except ImportError as exc:
+    _effective_top_level = None
     _load_animation_config = None
     _validate_animation_config = None
     _validate_animation_config_errors = None
@@ -87,16 +105,28 @@ try:
         IDENTITY_MATRIX as _IDENTITY_MATRIX,
         PROJECT_PAINT_PROPERTIES as _PAINT_PROPERTIES,
         PROJECT_TEXT_IMAGE_FILL_ATTR as _TEXT_IMAGE_FILL_ATTR,
+        accumulated_transform_matrix as _accumulated_matrix,
         detect_text_lang as _detect_text_lang,
+        is_cjk_char as _is_cjk_char,
+        is_nonuniform_scale_matrix as _is_nonuniform_scale_matrix,
+        is_picture_effect_carrier as _is_picture_effect_carrier,
         matrix_multiply as _matrix_multiply,
         parse_inline_style as _parse_inline_style,
         parse_project_geometry_length as _parse_project_geometry_length,
         parse_project_image_aspect_ratio as _parse_project_image_aspect_ratio,
         parse_project_opacity as _parse_project_opacity,
         parse_svg_color as _parse_export_color,
+        parse_svg_length as _parse_svg_length,
         parse_transform_matrix as _parse_transform_matrix,
+        preset_is_aspect_sensitive as _preset_is_aspect_sensitive,
+        project_definition_index as _project_definition_index,
         project_mask_errors as _project_mask_errors,
+        px_to_emu as _px_to_emu,
         rect_to_dml_xfrm as _rect_to_dml_xfrm,
+        redundant_font_stack_faces as _redundant_font_stack_faces,
+        resolve_project_radii as _resolve_project_radii,
+        split_project_text_clusters as _split_project_text_clusters,
+        svg_hidden_reason as _svg_hidden_reason,
         transform_point as _transform_point,
         unsafe_exported_font_faces as _unsafe_exported_font_faces,
         validate_dml_shape_matrix as _validate_dml_shape_matrix,
@@ -105,16 +135,28 @@ except ImportError:
     _IDENTITY_MATRIX = None
     _PAINT_PROPERTIES = None
     _TEXT_IMAGE_FILL_ATTR = 'data-pptx-text-image-fill'
+    _accumulated_matrix = None
     _detect_text_lang = None
+    _is_cjk_char = None
+    _is_nonuniform_scale_matrix = None
+    _is_picture_effect_carrier = None
     _matrix_multiply = None
     _parse_inline_style = None
     _parse_project_geometry_length = None
     _parse_project_image_aspect_ratio = None
     _parse_project_opacity = None
     _parse_export_color = None
+    _parse_svg_length = None
     _parse_transform_matrix = None
+    _preset_is_aspect_sensitive = None
+    _project_definition_index = None
     _project_mask_errors = None
+    _px_to_emu = None
     _rect_to_dml_xfrm = None
+    _redundant_font_stack_faces = None
+    _resolve_project_radii = None
+    _split_project_text_clusters = None
+    _svg_hidden_reason = None
     _transform_point = None
     _unsafe_exported_font_faces = None
     _validate_dml_shape_matrix = None
@@ -131,25 +173,46 @@ except ImportError:
 try:
     from svg_to_pptx.drawingml.converter import (
         SvgNativeConversionError as _SvgNativeConversionError,
+        collect_hidden_visuals as _collect_hidden_visuals,
         collect_unsupported_visuals as _collect_unsupported_visuals,
         preserved_native_text_body as _preserved_native_text_body,
     )
 except ImportError:
     _SvgNativeConversionError = None
+    _collect_hidden_visuals = None
     _collect_unsupported_visuals = None
     _preserved_native_text_body = None
 
 try:
+    from svg_to_pptx.drawingml.styles import parse_pattern_colors as _parse_pattern_colors
+except ImportError:
+    _parse_pattern_colors = None
+
+try:
+    from svg_to_pptx.drawingml.context import ConvertContext as _ConvertContext
     from svg_to_pptx.drawingml.elements import (
+        _read_image_size as _dml_read_image_size,
+        _resolve_image_meet_fit,
+        clip_path_is_noop_plain_rect as _clip_path_is_noop_plain_rect,
+        clipped_meet_error as _clipped_meet_error,
         drawingml_text_frame_width_emu as _drawingml_text_frame_width_emu,
+        empty_clip_path_reason as _empty_clip_path_reason,
         estimate_single_line_text_frame_width as _estimate_single_line_text_frame_width,
+        load_project_image_source as _load_project_image_source,
         project_image_errors as _project_image_errors,
         validate_single_line_text_run_advances as _validate_single_line_text_run_advances,
         validate_preset_geometry_metadata as _validate_preset_geometry_metadata,
     )
 except ImportError:
+    _ConvertContext = None
+    _dml_read_image_size = None
+    _resolve_image_meet_fit = None
+    _clip_path_is_noop_plain_rect = None
+    _clipped_meet_error = None
     _drawingml_text_frame_width_emu = None
+    _empty_clip_path_reason = None
     _estimate_single_line_text_frame_width = None
+    _load_project_image_source = None
     _project_image_errors = None
     _validate_single_line_text_run_advances = None
     _validate_preset_geometry_metadata = None
@@ -188,12 +251,10 @@ try:
     from pptx_shapes import (
         CONNECTOR_PRESET_TYPES as _CONNECTOR_PRESET_TYPES,
         resolve_preset_preview_hash as _resolve_preset_preview_hash,
-        svg_preset_preview_fingerprint as _svg_preset_preview_fingerprint,
     )
 except ImportError:
     _CONNECTOR_PRESET_TYPES = frozenset()
     _resolve_preset_preview_hash = None
-    _svg_preset_preview_fingerprint = None
 
 try:
     from svg_to_pptx.native_objects import (
@@ -219,34 +280,54 @@ except ImportError:
 try:
     from svg_to_pptx.native_objects import (
         INLINE_FORMULA_ATTR as _INLINE_FORMULA_ATTR,
+        PSEUDO_REPLACEMENT_ATTRS as _PSEUDO_REPLACEMENT_ATTRS,
         estimate_inline_formula_vertical_extent as _estimate_inline_formula_vertical_extent,
         native_fallback_kind as _native_fallback_kind,
         inline_formula_marker_errors as _inline_formula_marker_errors,
         native_marker_legacy_warnings as _native_marker_legacy_warnings,
         native_replacement_kind as _native_replacement_kind,
         native_replacement_status as _native_replacement_status,
+        require_fresh_native_fallback as _require_fresh_native_fallback,
     )
 except ImportError:
     _INLINE_FORMULA_ATTR = 'data-pptx-inline-formula'
+    _PSEUDO_REPLACEMENT_ATTRS = frozenset({
+        'data-pptx-chart',
+        'data-pptx-table',
+        'data-pptx-formula',
+        'data-pptx-native-chart',
+        'data-pptx-native-table',
+        'data-pptx-native-formula',
+    })
     _estimate_inline_formula_vertical_extent = None
     _native_fallback_kind = None
     _inline_formula_marker_errors = None
     _native_marker_legacy_warnings = None
     _native_replacement_kind = None
     _native_replacement_status = None
+    _require_fresh_native_fallback = None
 
 try:
     from svg_to_pptx.native_objects.marker_status import (
+        collect_active_native_markers as _collect_active_native_markers,
+        design_spec_missing_native_ready_warnings as _design_spec_missing_native_ready_warnings,
         native_marker_release_block_reason as _native_marker_release_block_reason,
         native_marker_status_errors as _native_marker_status_errors,
+        parse_design_spec_native_ready as _parse_design_spec_native_ready,
+        reconcile_design_spec_native_ready as _reconcile_design_spec_native_ready,
     )
 except ImportError:
+    _collect_active_native_markers = None
+    _design_spec_missing_native_ready_warnings = None
     _native_marker_release_block_reason = None
     _native_marker_status_errors = None
+    _parse_design_spec_native_ready = None
+    _reconcile_design_spec_native_ready = None
 
 try:
     from svg_to_pptx.semantic_markers import (
         SEMANTIC_ATTRS as _SEMANTIC_ATTRS,
+        STRUCTURAL_ROLES as _STRUCTURAL_ROLES,
         is_static_page_frame as _is_static_page_frame,
         validate_semantic_markers as _validate_semantic_markers,
     )
@@ -255,6 +336,16 @@ except ImportError:
         'data-pptx-page-role',
         'data-pptx-role',
     })
+    _STRUCTURAL_ROLES = frozenset({
+        'background',
+        'chrome',
+        'decoration',
+        'footer',
+        'header',
+        'logo',
+        'page-number',
+        'watermark',
+    })
     _is_static_page_frame = None
     _validate_semantic_markers = None
 
@@ -262,17 +353,21 @@ try:
     from svg_to_pptx.use_expander import (
         UseExpansionError as _UseExpansionError,
         expand_local_use_references as _expand_local_use_references,
+        expand_use_data_icons as _expand_use_data_icons,
     )
 except ImportError:
     _UseExpansionError = None
     _expand_local_use_references = None
+    _expand_use_data_icons = None
 
 try:
     from svg_to_pptx.tspan_flattener import (
+        classify_paragraph_block as _classify_paragraph_block,
         flatten_positional_tspans as _flatten_positional_tspans,
         nested_positional_tspan_errors as _nested_positional_tspan_errors,
     )
 except ImportError:
+    _classify_paragraph_block = None
     _flatten_positional_tspans = None
     _nested_positional_tspan_errors = None
 
@@ -281,8 +376,10 @@ try:
         TemplateStructureError as _TemplateStructureError,
         _is_authored_preset_atom as _is_authored_preset_atom,
         load_pptx_structure_lock as _load_pptx_structure_lock,
+        parse_optional_layout_slides as _parse_optional_layout_slides,
         parse_template_slide as _parse_template_structure_slide,
         parse_template_slides as _parse_template_structure_slides,
+        structured_layout_definition_files as _structured_layout_definition_files,
         _structure_subtree_signature as _structure_subtree_signature,
         template_lock_errors as _template_lock_errors,
         template_prototype_errors as _template_prototype_errors,
@@ -292,8 +389,10 @@ except ImportError:
     _TemplateStructureError = None
     _is_authored_preset_atom = None
     _load_pptx_structure_lock = None
+    _parse_optional_layout_slides = None
     _parse_template_structure_slide = None
     _parse_template_structure_slides = None
+    _structured_layout_definition_files = None
     _structure_subtree_signature = None
     _template_lock_errors = None
     _template_prototype_errors = None
@@ -328,13 +427,13 @@ except ImportError:
 try:
     from resource_paths import (
         SVG_WORK_DIR_NAMES as _SVG_WORK_DIR_NAMES,
-        icon_search_dirs_for_svg as _icon_search_dirs_for_svg,
+        icon_dir_for_svg as _icon_dir_for_svg,
         project_root_for_svg_path as _project_root_for_svg_path,
         resolve_external_image_reference as _resolve_external_image_reference,
     )
 except ImportError:
     _SVG_WORK_DIR_NAMES = frozenset()
-    _icon_search_dirs_for_svg = None
+    _icon_dir_for_svg = None
     _project_root_for_svg_path = None
     _resolve_external_image_reference = None
 
@@ -352,6 +451,24 @@ HEX_VALUE_RE = re.compile(
 # fail closed; Create Template must author a new current-contract workspace.
 _CHECK_PPTX_STRUCTURED_PROJECT = True
 
+_SPEC_RELATIONSHIPS_LINE_RE = re.compile(
+    r'^\s*-\s*\*\*Relationships(?:\s*\([^)]*\))?\*\*\s*[:：]\s*(?P<value>.*)$'
+)
+_CARRIED_RELATION_WORD_RE = re.compile(
+    r'\b(?:order|link|parent|membership)\b', re.IGNORECASE
+)
+
+
+def count_carried_relationship_pages(design_spec_text: str) -> int:
+    """Count §IX ``Relationships`` lines naming order, link, parent, or membership."""
+    count = 0
+    for line in design_spec_text.splitlines():
+        match = _SPEC_RELATIONSHIPS_LINE_RE.match(line)
+        if match and _CARRIED_RELATION_WORD_RE.search(match.group('value')):
+            count += 1
+    return count
+
+
 _BARE_HEX_VALUE_RE = re.compile(
     r"(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"
 )
@@ -366,6 +483,7 @@ _BOUNDS_ATTR = 'data-pptx-bounds'
 _MORPH_STAGING_ATTR = 'data-pptx-morph-staging'
 _BOUNDS_OVERFLOW_TOLERANCE = 1.0
 _BOUNDS_OVERFLOW_ERROR_RATIO = 0.05
+_ROUNDTRIP_TEXT_CALIBRATION_CAP = 0.10
 _PARAGRAPH_LINE_GAP_MIN_RATIO = 0.9
 _PARAGRAPH_LINE_GAP_MAX_RATIO = 2.05
 _PARAGRAPH_LINE_X_TOLERANCE = 0.5
@@ -442,6 +560,7 @@ def _compact_preset_ancestor_paint(
                 'stroke-dasharray',
                 'stroke-linecap',
                 'stroke-linejoin',
+                'stroke-miterlimit',
             ):
                 if group.get(name) is None:
                     relevant.add(name)
@@ -623,8 +742,8 @@ def _local_pptx_structure_errors(
                     "must be a direct child of the root <svg>"
                 )
             if tag == 'g' and not (
-                _is_authored_preset_atom is not None
-                and _is_authored_preset_atom(elem)
+                (_is_authored_preset_atom is not None and _is_authored_preset_atom(elem))
+                or (_is_picture_effect_carrier is not None and _is_picture_effect_carrier(elem))
             ):
                 errors.append(
                     f"{svg_path.name}: {element_id} is a <g> marked as {layer}; "
@@ -789,6 +908,8 @@ SPARSE_UNDECLARED_FONT_SIZE_MAX_OCCURRENCES = 2
 # Oversampling alone does not imply distortion and is often harmless for small
 # logos. Warn about downscaling only when the source also has material on-disk
 # weight, because PPTX embeds the compressed source asset rather than raw pixels.
+# 1280px=96 SVG px/in; at 1.5 device px/SVG px on 1080p, 2x becomes ~3x on-screen—visibly soft; smaller is not warned.
+IMAGE_UPSCALE_WARN_RATIO = 2.0
 IMAGE_DOWNSIZE_WARN_RATIO = 4.0
 IMAGE_DOWNSIZE_WARN_MIN_BYTES = 1024 * 1024
 
@@ -1101,10 +1222,15 @@ class SVGQualityChecker:
         *,
         template_mode: bool = False,
         quick_generate: bool = False,
+        canonical_authoring: bool = False,
     ):
         self.template_mode = template_mode
+        self._image_pixel_sizes: Dict[Path, Tuple[int, int]] = {}
+        self.scan_banner = True
         self.quick_generate = quick_generate
+        self.canonical_authoring = canonical_authoring
         self.results = []
+        self._roundtrip_source_fingerprint: Dict[str, object] | None = None
         self.summary = {
             'total': 0,
             'passed': 0,
@@ -1133,12 +1259,18 @@ class SVGQualityChecker:
         # severity is 'error' or 'warning'. Printed in print_summary.
         self._template_issues: List[Tuple[str, str, str]] = []
         self._spec_only_template_kind: str | None = None
+        self._template_roster_pages = 0
         self._animation_issues: List[Tuple[str, str]] = []
         self._illustration_issues: List[Tuple[str, str, str]] = []
         self._communication_trace_issues: List[Tuple[str, str]] = []
+        self._communication_traced_projects: set[Path] = set()
         self._pptx_structure_issues: List[Tuple[str, str]] = []
         self._has_incomplete_page_roster = False
+        self._structured_native_slots: list[str] = []
         self._active_slide_count: int | None = None
+        # Early/page stages see part of the roster, so a slide jump's upper
+        # bound waits for the final gate.
+        self.partial_roster = False
         self._prototype_by_output: Dict[Path, Path] = {}
         self._active_prototype_path: Path | None = None
         self._active_template_reuse_scope: str | None = None
@@ -1228,6 +1360,7 @@ class SVGQualityChecker:
             # produce misleading errors on a broken document.
             root = self._parse_xml_root(content, result)
             if root is not None:
+                self._check_canonical_authoring(root, result)
                 try:
                     hydrated_payloads = hydrate_native_payload_refs(root, svg_path)
                 except NativePayloadError as exc:
@@ -1237,6 +1370,23 @@ class SVGQualityChecker:
                 else:
                     if hydrated_payloads:
                         result['info']['native_payload_refs'] = hydrated_payloads
+
+                roster = discover_slide_svgs(svg_path.parent) if self.quick_generate else []
+                if (
+                    roster
+                    and svg_path.name == roster[0].name
+                    and not (
+                        root.get('lang')
+                        or root.get('{http://www.w3.org/XML/1998/namespace}lang')
+                    )
+                ):
+                    result['warnings'].append(
+                        'Quick roster declares no deck language: put '
+                        'lang="<BCP-47>" (vi-VN, he-IL, ...) on the first '
+                        "page's root <svg>; export reads it for run proofing "
+                        'language, right-to-left defaults, theme script slots '
+                        'and docProps (advisory)'
+                    )
 
                 # 1. Check viewBox
                 self._check_viewbox(
@@ -1260,6 +1410,7 @@ class SVGQualityChecker:
 
                 # 2a. Validate direct geometry lengths and stroke widths.
                 svg_contracts.check_geometry_length_values(root, result)
+                self._check_shape_coordinate_ranges(root, result)
 
                 # 2b. Validate line-presentation grammar and mappings.
                 svg_contracts.check_stroke_style_values(root, result)
@@ -1304,6 +1455,7 @@ class SVGQualityChecker:
 
                 # 5. Check text wrapping methods
                 self._check_text_elements(content, root, result)
+                self._check_semantic_shape_text(root, result)
 
                 # 5b. Validate native hyperlink targets and carrier structure.
                 self._check_hyperlinks(root, result)
@@ -1316,6 +1468,7 @@ class SVGQualityChecker:
 
                 # 7b. Reject visual elements the native converter cannot dispatch.
                 self._check_unsupported_visual_elements(root, result)
+                self._check_hidden_elements(root, result)
 
                 # 7c. Fail closed on invalid PPTX preset/adjustment metadata.
                 self._check_preset_geometry_metadata(root, result)
@@ -1363,14 +1516,80 @@ class SVGQualityChecker:
                         result,
                     )
 
+                # 11. Advisory low-contrast check where local background is a
+                #     deterministically opaque solid color.
+                if not self.template_mode:
+                    self._check_solid_background_contrast(
+                        root,
+                        result,
+                    )
+
             # Determine pass/fail
+            if self.template_mode:
+                self._classify_preserved_mirror_geometry(svg_path, result)
             result['passed'] = len(result['errors']) == 0
 
         except Exception as e:
             result['errors'].append(f"Failed to read file: {e}")
             result['passed'] = False
 
-        # Update statistics
+        return self._record_result(result)
+
+    def _classify_preserved_mirror_geometry(self, svg_path: Path, result: Dict) -> None:
+        """Report immutable source geometry as inherited, never exempt edits.
+
+        The materializer records the exact published SVG hash. Only its text
+        width estimates and source-object overlap qualify; XML, assets, native
+        payloads and reusable structure remain fully blocking.
+        """
+        manifest_path = svg_path.parent / 'template_execution_manifest.json'
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        if (not isinstance(manifest, dict)
+                or manifest.get('schema') != 'ppt-master.template-execution-manifest.v1'
+                or manifest.get('replication_mode') != 'mirror'
+                or manifest.get('source_geometry_unchanged') is not True
+                or not re.fullmatch(r'[0-9a-f]{64}', str(manifest.get('source_package_sha256', '')))):
+            return
+        entries = manifest.get('templates')
+        if not isinstance(entries, list):
+            return
+        if not any(isinstance(entry, dict)
+                   and entry.get('prototype') == svg_path.name
+                   and entry.get('source_svg_sha256') == result.get('source_sha256')
+                   for entry in entries):
+            return
+        dependencies = manifest.get('source_files_sha256')
+        if not isinstance(dependencies, dict) or not dependencies:
+            return
+        try:
+            for relative, digest in dependencies.items():
+                path = (svg_path.parent / relative).resolve()
+                path.relative_to(svg_path.parent.parent.resolve())
+                if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    return
+        except (OSError, ValueError, TypeError):
+            return
+        result['info']['mirror_source_unchanged'] = True
+        source_import = manifest.get('source_import')
+        if isinstance(source_import, dict):
+            self._source_import_summary = source_import
+        for bucket in ('errors', 'warnings'):
+            for message in list(result[bucket]):
+                if (
+                    (message.startswith('<text') and ' exceeds ' in message)
+                    or (message.startswith('<g ') and ' data-pptx-bounds overlaps ' in message)
+                    or ('separate colliding text' in message)
+                ):
+                    result[bucket].remove(message)
+                    result['info'].setdefault('inherited', []).append({
+                        'kind': 'mirror-source-geometry', 'message': message,
+                    })
+
+    def _record_result(self, result: Dict) -> Dict:
+        """Append one file result and update aggregate counters."""
         self.summary['total'] += 1
         if result['passed']:
             if result['warnings']:
@@ -1386,6 +1605,1112 @@ class SVGQualityChecker:
 
         self.results.append(result)
         return result
+
+    def check_roundtrip_workspace(self, workspace: str) -> List[Dict]:
+        """Check edited text on the resolved round-trip output page roster."""
+        from authoring_roundtrip import (
+            AuthoringRoundtripError,
+            _generate_baseline_bundle,
+            _load_current_assets,
+            _load_documents,
+            _load_page_plan,
+            _parse_svg,
+            roundtrip_source_fingerprint,
+        )
+
+        project_path = Path(workspace).resolve()
+        authoring_dir = project_path / 'authoring-svg-flat'
+        self._has_incomplete_page_roster = False
+        self._structured_native_slots: list[str] = []
+        if not project_path.is_dir():
+            print(f"[ERROR] Round-trip workspace does not exist: {project_path}")
+            self.summary['errors'] += 1
+            self.issue_types['Input issues'] += 1
+            return []
+        if not authoring_dir.is_dir():
+            print(
+                "[ERROR] Round-trip workspace has no authoring-svg-flat/: "
+                f"{project_path}"
+            )
+            self.summary['errors'] += 1
+            self.issue_types['Input issues'] += 1
+            return []
+
+        try:
+            self._roundtrip_source_fingerprint = roundtrip_source_fingerprint(project_path)
+            source_root, source_proxy_dir, documents, _, _ = _load_documents(
+                project_path,
+                authoring_dir,
+            )
+            pages, _ = _load_page_plan(
+                project_path,
+                authoring_dir,
+                documents,
+            )
+            current_assets, inventory = _load_current_assets(
+                project_path,
+                authoring_dir,
+                documents,
+            )
+            baseline_temporary, baseline_dir, baseline_assets = (
+                _generate_baseline_bundle(
+                    project_path,
+                    source_root,
+                    source_proxy_dir,
+                    documents,
+                    inventory,
+                )
+            )
+        except (AuthoringRoundtripError, OSError, ValueError) as exc:
+            print(f"[ERROR] Invalid round-trip workspace: {exc}")
+            self.summary['errors'] += 1
+            self.issue_types['Input issues'] += 1
+            return []
+
+        documents_by_slide = {
+            document.source_slide: document
+            for document in documents.values()
+        }
+        self._active_slide_count = len(pages)
+        print(
+            f"\n[SCAN] Checking {len(pages)} round-trip output SVG page(s) "
+            "for edited-text horizontal capacity (single-line width per "
+            "positioned line; vertical wrapping is not modeled)...\n"
+        )
+        try:
+            baseline_roots = {
+                source_slide: _parse_svg(
+                    baseline_dir / document.name,
+                )
+                for source_slide, document in documents_by_slide.items()
+            }
+            for page in pages:
+                result = self._check_roundtrip_file(
+                    authoring_dir / page.svg_name,
+                    documents_by_slide[page.source_slide],
+                    baseline_roots[page.source_slide],
+                    current_assets,
+                    baseline_assets,
+                    output_index=page.output_index,
+                    source_slide=page.source_slide,
+                )
+                self._print_result(result)
+        finally:
+            baseline_temporary.cleanup()
+        return self.results
+
+    def _check_roundtrip_file(
+        self,
+        svg_path: Path,
+        source_document,
+        baseline_root: ET.Element,
+        current_assets,
+        baseline_assets,
+        *,
+        output_index: int,
+        source_slide: int,
+    ) -> Dict:
+        """Run only edited-text checks for one resolved round-trip page."""
+        result = {
+            'file': svg_path.name,
+            'path': str(svg_path),
+            'exists': svg_path.is_file(),
+            'errors': [],
+            'warnings': [],
+            'info': {
+                'output_page': output_index,
+                'source_slide': source_slide,
+            },
+            'passed': True,
+        }
+        if not svg_path.is_file():
+            result['errors'].append('File does not exist')
+            result['passed'] = False
+            return self._record_result(result)
+
+        try:
+            source_bytes = svg_path.read_bytes()
+            result['source_sha256'] = hashlib.sha256(source_bytes).hexdigest()
+            content = source_bytes.decode('utf-8')
+            root = self._parse_xml_root(content, result)
+            if root is not None:
+                self._check_viewbox(root, svg_path, result, None)
+                included_text_ids, unchanged_text_ids = (
+                    self._roundtrip_text_diff_ids(
+                        root,
+                        source_document,
+                        baseline_root,
+                        current_assets,
+                        baseline_assets,
+                    )
+                )
+                result['info']['edited_text_elements'] = len(included_text_ids)
+                unchanged_shape_ids = self._roundtrip_unchanged_semantic_shape_ids(
+                    root,
+                    source_document,
+                    baseline_root,
+                    current_assets,
+                    baseline_assets,
+                )
+                self._check_semantic_shape_text(
+                    root,
+                    result,
+                    included_text_ids=included_text_ids,
+                    unchanged_shape_ids=unchanged_shape_ids,
+                )
+                if included_text_ids:
+                    scoped_content = self._roundtrip_text_scope_content(
+                        root,
+                        included_text_ids,
+                    )
+                    changed_font_families = (
+                        self._roundtrip_changed_font_families(
+                            root,
+                            baseline_root,
+                            included_text_ids,
+                        )
+                    )
+                    svg_contracts.check_font_size_values(scoped_content, result)
+                    self._check_fonts(
+                        scoped_content,
+                        result,
+                        font_families=changed_font_families,
+                    )
+                    self._check_text_output_geometry(
+                        root,
+                        result,
+                        included_text_ids=included_text_ids,
+                    )
+                    self._check_text_bounds(
+                        root,
+                        result,
+                        included_text_ids=included_text_ids,
+                    )
+                self._check_roundtrip_text_frames(
+                    root,
+                    result,
+                    included_text_ids,
+                    unchanged_text_ids,
+                    baseline_root=baseline_root,
+                )
+                self._check_roundtrip_unsupported_table_edits(
+                    root,
+                    result,
+                    included_text_ids,
+                )
+                self._check_roundtrip_chart_edits(root, baseline_root, source_document, result)
+            result['passed'] = len(result['errors']) == 0
+        except Exception as exc:
+            result['errors'].append(f"Failed to read file: {exc}")
+            result['passed'] = False
+        return self._record_result(result)
+
+    @staticmethod
+    def _check_roundtrip_chart_edits(root, baseline_root, source_document, result: Dict) -> None:
+        """Surface source-only chart losses before the round-trip export."""
+        from authoring_roundtrip import (
+            _layered_ref_index,
+            _parse_svg,
+            chart_rebuild_warning,
+            prepare_imported_chart_edit,
+        )
+        baseline_by_ref = {node.get('data-pptx-source-ref'): node for node in baseline_root.iter()
+                           if node.get('data-pptx-source-ref')}
+        candidates = [node for node in root.iter() if node.get('data-pptx-replace-with') == 'chart'
+                      and node.get('data-pptx-source-ref') in baseline_by_ref]
+        if not candidates:
+            return
+        sources = _layered_ref_index(_parse_svg(source_document.layered_source_path))
+        project_path = source_document.authoring_path.parent.parent
+        for node in candidates:
+            source_ref = node.get('data-pptx-source-ref')
+            source = sources.get(source_ref)
+            if source is None:
+                continue
+            try:
+                _package, reason = prepare_imported_chart_edit(
+                    node, baseline_by_ref[source_ref], source,
+                    current_root=root, baseline_root=baseline_root,
+                )
+            except RuntimeError as exc:
+                result['errors'].append(f"{_element_label(node)}: {exc}")
+                continue
+            if reason:
+                result['warnings'].append(
+                    f"{_element_label(node)} source_ref={source_ref}: "
+                    + chart_rebuild_warning(project_path, source_document.source_slide, source_ref, reason)
+                )
+
+    @staticmethod
+    def _check_roundtrip_unsupported_table_edits(
+        root: ET.Element,
+        result: Dict,
+        included_text_ids: set[int],
+    ) -> None:
+        """Warn when an edited page rewrites a table the importer could not
+        carry natively: it exports as shapes and a baked grid, not ``a:tbl``."""
+        if not included_text_ids:
+            return
+        for frame in root.iter(f'{{{SVG_NS}}}g'):
+            status = frame.get('data-pptx-replacement-status') or ''
+            if not status.startswith('unsupported-table'):
+                continue
+            if not any(
+                id(text) in included_text_ids
+                for text in frame.iter(f'{{{SVG_NS}}}text')
+            ):
+                continue
+            result['warnings'].append(
+                f"{_element_label(frame)}: edited text belongs to a source table "
+                f"the importer marked {status}; this page exports the table as "
+                "positioned text over a baked grid, not a native a:tbl. Leave the "
+                "table unchanged to restore the original, or accept shape output"
+            )
+
+    @staticmethod
+    def _roundtrip_unchanged_semantic_shape_ids(
+        root: ET.Element,
+        source_document,
+        baseline_root: ET.Element,
+        current_assets,
+        baseline_assets,
+    ) -> set[int]:
+        """Return semantic shape element ids whose source-ref subtree is unchanged."""
+        from authoring_roundtrip import (
+            _definition_changes,
+            authoring_source_ref_is_unchanged,
+        )
+        from svg_authoring_view import SOURCE_REF_ATTRIBUTE
+
+        baseline_by_ref: Dict[str, ET.Element] = {}
+        for element in baseline_root.iter():
+            source_ref = element.get(SOURCE_REF_ATTRIBUTE)
+            if source_ref is not None:
+                baseline_by_ref[source_ref] = element
+        _, changed_definition_ids = _definition_changes(
+            root,
+            baseline_root,
+            current_assets,
+            baseline_assets,
+        )
+        unchanged_ids: set[int] = set()
+        for shape in root.iter(f'{{{SVG_NS}}}g'):
+            if shape.get(SEMANTIC_OBJECT_ATTRIBUTE) != SEMANTIC_SHAPE_KIND:
+                continue
+            source_ref = shape.get(SOURCE_REF_ATTRIBUTE)
+            if not source_ref:
+                continue
+            record = source_document.source_refs.get(source_ref)
+            baseline_owner = baseline_by_ref.get(source_ref)
+            if (
+                record is not None
+                and baseline_owner is not None
+                and authoring_source_ref_is_unchanged(
+                    shape,
+                    baseline_owner,
+                    current_assets,
+                    baseline_assets,
+                    changed_definition_ids=changed_definition_ids,
+                )
+            ):
+                unchanged_ids.add(id(shape))
+        return unchanged_ids
+
+    @staticmethod
+    def _check_semantic_shape_text(
+        root: ET.Element,
+        result: Dict,
+        *,
+        included_text_ids: set[int] | None = None,
+        unchanged_shape_ids: set[int] | None = None,
+    ) -> None:
+        """Report the exporter's semantic-shape contract before conversion."""
+        parents = {id(child): parent for parent in root.iter() for child in parent}
+        for shape in root.iter(f'{{{SVG_NS}}}g'):
+            if shape.get(SEMANTIC_OBJECT_ATTRIBUTE) != SEMANTIC_SHAPE_KIND:
+                continue
+            if _svg_hidden_reason is not None and _svg_hidden_reason(
+                shape, parents, preserve_native_carriers=True,
+            ) is not None:
+                continue
+            try:
+                component = semantic_shape_text_component(
+                    shape, included_text_ids=included_text_ids,
+                )
+            except ValueError as exc:
+                result['errors'].append(f"{_element_label(shape)}: {exc}")
+                continue
+            if unchanged_shape_ids is None or id(shape) not in unchanged_shape_ids:
+                foreign = semantic_shape_foreign_children(shape)
+                if foreign:
+                    tags = ', '.join(sorted({_local_name(child) for child in foreign}))
+                    result['errors'].append(
+                        f"{_element_label(shape)}: Semantic shape contains extra "
+                        f"child element(s) that single-shape export would drop ({tags}); "
+                        "move extra shapes outside the semantic shape group or remove "
+                        'data-pptx-semantic-object="shape"'
+                    )
+            if (
+                component is None
+                or _classify_paragraph_block is None
+                or not any(
+                    _local_name(child) == 'tspan'
+                    and any(child.get(name) for name in ('x', 'y', 'dy'))
+                    for child in component
+                )
+                or _classify_paragraph_block(
+                    component, preserve_line_breaks=True,
+                ) is not None
+            ):
+                continue
+            result['errors'].append(
+                f"{_element_label(shape)}: multi-line semantic shape text must "
+                "stay one paragraph block, which export otherwise splits into "
+                "several text components; write the first line on <text x y> "
+                "and each later line as <tspan x dy>, never an absolute tspan y"
+            )
+
+    @staticmethod
+    def _roundtrip_text_diff_ids(
+        root: ET.Element,
+        source_document,
+        baseline_root: ET.Element,
+        current_assets,
+        baseline_assets,
+    ) -> tuple[set[int], set[int]]:
+        """Return edited and hash-unchanged source text carrier identities."""
+        from authoring_roundtrip import (
+            _definition_changes,
+            authoring_source_ref_is_unchanged,
+        )
+        from svg_authoring_view import (
+            SOURCE_PROXY_ATTRIBUTE,
+            SOURCE_PROXY_KIND,
+            SOURCE_REF_ATTRIBUTE,
+        )
+
+        baseline_by_ref: Dict[str, ET.Element] = {}
+        for element in baseline_root.iter():
+            source_ref = element.get(SOURCE_REF_ATTRIBUTE)
+            if source_ref is None:
+                continue
+            if source_ref in baseline_by_ref:
+                raise ValueError(
+                    f"Regenerated baseline repeats source ref {source_ref!r}"
+                )
+            baseline_by_ref[source_ref] = element
+        _, changed_definition_ids = _definition_changes(
+            root,
+            baseline_root,
+            current_assets,
+            baseline_assets,
+        )
+        parent_by_id = {
+            id(child): parent
+            for parent in root.iter()
+            for child in list(parent)
+        }
+        unchanged_by_owner: Dict[int, bool] = {}
+        baseline_signatures: Dict[int, Counter] = {}
+        baseline_parent_by_id = {
+            id(child): parent
+            for parent in baseline_root.iter()
+            for child in list(parent)
+        }
+        included: set[int] = set()
+        unchanged_text: set[int] = set()
+        for text_element in root.iter(f'{{{SVG_NS}}}text'):
+            current: ET.Element | None = text_element
+            source_owner: ET.Element | None = None
+            source_ref: str | None = None
+            source_proxy = False
+            while current is not None:
+                if (
+                    current.get(SOURCE_PROXY_ATTRIBUTE)
+                    == SOURCE_PROXY_KIND
+                ):
+                    source_proxy = True
+                if source_owner is None:
+                    candidate = current.get(SOURCE_REF_ATTRIBUTE)
+                    if candidate:
+                        source_owner = current
+                        source_ref = candidate
+                current = parent_by_id.get(id(current))
+            if source_proxy:
+                continue
+            if source_owner is not None and source_ref is not None:
+                record = source_document.source_refs.get(source_ref)
+                if record is not None and record.representation == 'source-proxy':
+                    continue
+                owner_key = id(source_owner)
+                unchanged = unchanged_by_owner.get(owner_key)
+                if unchanged is None:
+                    baseline_owner = baseline_by_ref.get(source_ref)
+                    unchanged = bool(
+                        record is not None
+                        and baseline_owner is not None
+                        and authoring_source_ref_is_unchanged(
+                            source_owner,
+                            baseline_owner,
+                            current_assets,
+                            baseline_assets,
+                            changed_definition_ids=changed_definition_ids,
+                            current_root=root,
+                            baseline_root=baseline_root,
+                        )
+                    )
+                    unchanged_by_owner[owner_key] = unchanged
+                if unchanged:
+                    unchanged_text.add(id(text_element))
+                    continue
+                # The owner changed, but this text may be one of the owner's
+                # source texts moved vertically or left alone while a sibling
+                # was edited: same runs, same x, same anchor. The source deck
+                # already proved that it fits its frame, so it calibrates the
+                # estimator instead of being re-estimated against it.
+                baseline_owner = baseline_by_ref.get(source_ref)
+                if baseline_owner is not None:
+                    pool = baseline_signatures.get(owner_key)
+                    if pool is None:
+                        pool = Counter(
+                            SVGQualityChecker._roundtrip_text_signature(
+                                baseline_text,
+                                baseline_parent_by_id,
+                            )
+                            for baseline_text in baseline_owner.iter(
+                                f'{{{SVG_NS}}}text'
+                            )
+                        )
+                        baseline_signatures[owner_key] = pool
+                    signature = SVGQualityChecker._roundtrip_text_signature(
+                        text_element,
+                        parent_by_id,
+                    )
+                    if pool[signature] > 0:
+                        pool[signature] -= 1
+                        unchanged_text.add(id(text_element))
+                        continue
+            included.add(id(text_element))
+        return included, unchanged_text
+
+    @staticmethod
+    def _roundtrip_text_signature(
+        text_element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> Tuple:
+        """Width-relevant identity of one text: runs, style, x, anchor."""
+        clone = copy.deepcopy(text_element)
+        for node in clone.iter():
+            for name in ('y', 'dy', 'id'):
+                node.attrib.pop(name, None)
+            if node is not clone:
+                node.attrib.pop('x', None)
+        clone.attrib.pop('x', None)
+        effective = tuple(
+            (
+                name,
+                _effective_presentation_value(text_element, name, parent_by_id)
+                if _effective_presentation_value is not None
+                else text_element.get(name),
+            )
+            for name in (
+                'font-family',
+                'font-size',
+                'font-weight',
+                'font-style',
+                'letter-spacing',
+                'text-anchor',
+            )
+        )
+        return (
+            text_element.get('x'),
+            effective,
+            ET.tostring(clone, encoding='unicode'),
+        )
+
+    @staticmethod
+    def _roundtrip_edited_text_ids(
+        root: ET.Element,
+        source_document,
+        baseline_root: ET.Element,
+        current_assets,
+        baseline_assets,
+    ) -> set[int]:
+        """Return edited text carrier identities for compatibility callers."""
+        included, _unchanged = SVGQualityChecker._roundtrip_text_diff_ids(
+            root,
+            source_document,
+            baseline_root,
+            current_assets,
+            baseline_assets,
+        )
+        return included
+
+    @staticmethod
+    def _roundtrip_text_scope_content(
+        root: ET.Element,
+        included_text_ids: set[int],
+    ) -> str:
+        """Serialize only edited text and its inherited presentation chain."""
+        def clone_relevant(element: ET.Element) -> ET.Element | None:
+            if (
+                _local_name(element) == 'text'
+                and id(element) in included_text_ids
+            ):
+                return copy.deepcopy(element)
+            children = [
+                clone
+                for child in list(element)
+                if (clone := clone_relevant(child)) is not None
+            ]
+            if element is not root and not children:
+                return None
+            clone = ET.Element(element.tag, dict(element.attrib))
+            for child in children:
+                clone.append(child)
+            return clone
+
+        scoped_root = clone_relevant(root)
+        if scoped_root is None:
+            return ''
+        return ET.tostring(scoped_root, encoding='unicode')
+
+    @staticmethod
+    def _roundtrip_resolved_font_family(
+        element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> str | None:
+        """Resolve inherited SVG font-family at one text carrier."""
+        current: ET.Element | None = element
+        while current is not None:
+            style_values = (
+                _parse_inline_style(current.get('style'))
+                if _parse_inline_style is not None
+                else {}
+            )
+            value = style_values.get('font-family')
+            if value is None:
+                value = current.get('font-family')
+            if isinstance(value, str) and value.strip():
+                normalized = value.strip()
+                if normalized.casefold() not in {'inherit', 'unset'}:
+                    return normalized
+            current = parent_by_id.get(id(current))
+        return None
+
+    @staticmethod
+    def _roundtrip_relative_path(
+        element: ET.Element,
+        ancestor: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> tuple[int, ...] | None:
+        """Return child indices from one source-ref owner to a descendant."""
+        reverse_path: List[int] = []
+        current = element
+        while current is not ancestor:
+            parent = parent_by_id.get(id(current))
+            if parent is None:
+                return None
+            reverse_path.append(
+                next(
+                    index
+                    for index, child in enumerate(list(parent))
+                    if child is current
+                )
+            )
+            current = parent
+        return tuple(reversed(reverse_path))
+
+    @staticmethod
+    def _roundtrip_baseline_context(
+        current_owner: ET.Element,
+        baseline_owner: ET.Element,
+        path: tuple[int, ...],
+    ) -> ET.Element:
+        """Follow a matching relative path, stopping at the closest context."""
+        current = current_owner
+        baseline = baseline_owner
+        for index in path:
+            current_children = list(current)
+            baseline_children = list(baseline)
+            if index >= len(current_children) or index >= len(baseline_children):
+                break
+            current_child = current_children[index]
+            baseline_child = baseline_children[index]
+            if _local_name(current_child) != _local_name(baseline_child):
+                break
+            current = current_child
+            baseline = baseline_child
+        return baseline
+
+    @classmethod
+    def _roundtrip_changed_font_families(
+        cls,
+        root: ET.Element,
+        baseline_root: ET.Element,
+        included_text_ids: set[int],
+    ) -> List[str]:
+        """Return resolved edited fonts that differ from the source baseline."""
+        from svg_authoring_view import SOURCE_REF_ATTRIBUTE
+
+        parent_by_id = {
+            id(child): parent
+            for parent in root.iter()
+            for child in list(parent)
+        }
+        baseline_parent_by_id = {
+            id(child): parent
+            for parent in baseline_root.iter()
+            for child in list(parent)
+        }
+        baseline_by_ref = {
+            source_ref: element
+            for element in baseline_root.iter()
+            if (source_ref := element.get(SOURCE_REF_ATTRIBUTE))
+        }
+        changed: List[str] = []
+        seen: set[str] = set()
+        for text_element in root.iter(f'{{{SVG_NS}}}text'):
+            if id(text_element) not in included_text_ids:
+                continue
+            current_owner: ET.Element | None = text_element
+            source_ref: str | None = None
+            while current_owner is not None:
+                source_ref = current_owner.get(SOURCE_REF_ATTRIBUTE)
+                if source_ref:
+                    break
+                current_owner = parent_by_id.get(id(current_owner))
+            baseline_owner = (
+                baseline_by_ref.get(source_ref)
+                if source_ref is not None
+                else None
+            )
+            for carrier in text_element.iter():
+                if _local_name(carrier) not in {'text', 'tspan'}:
+                    continue
+                if not re.sub(r'\s+', ' ', ''.join(carrier.itertext())).strip():
+                    continue
+                current_family = cls._roundtrip_resolved_font_family(
+                    carrier,
+                    parent_by_id,
+                )
+                if current_family is None:
+                    continue
+                baseline_context = baseline_root
+                if current_owner is not None and baseline_owner is not None:
+                    relative_path = cls._roundtrip_relative_path(
+                        carrier,
+                        current_owner,
+                        parent_by_id,
+                    )
+                    if relative_path is not None:
+                        baseline_context = cls._roundtrip_baseline_context(
+                            current_owner,
+                            baseline_owner,
+                            relative_path,
+                        )
+                baseline_family = cls._roundtrip_resolved_font_family(
+                    baseline_context,
+                    baseline_parent_by_id,
+                )
+                normalized = cls._normalize_font_stack(current_family)
+                if (
+                    baseline_family is not None
+                    and normalized
+                    == cls._normalize_font_stack(baseline_family)
+                ):
+                    continue
+                if normalized and normalized not in seen:
+                    changed.append(current_family)
+                    seen.add(normalized)
+        return changed
+
+    def _check_roundtrip_text_frames(
+        self,
+        root: ET.Element,
+        result: Dict,
+        included_text_ids: set[int],
+        unchanged_text_ids: set[int],
+        baseline_root: ET.Element | None = None,
+    ) -> None:
+        """Calibrate source text widths, then check edited owning frames."""
+        helpers = (
+            _estimate_single_line_text_frame_width,
+            _parse_project_font_weight,
+            _parse_project_geometry_length,
+            _parse_project_text_anchor,
+            _resolve_project_font_sizes,
+            _resolve_project_letter_spacings,
+        )
+        if any(helper is None for helper in helpers):
+            result['warnings'].append(
+                'Unable to import text metrics; skipped edited-text frame-fit check'
+            )
+            return
+        try:
+            font_sizes = _resolve_project_font_sizes(root)
+            letter_spacings = _resolve_project_letter_spacings(
+                root,
+                font_sizes,
+            )
+        except ValueError:
+            return
+
+        parent_by_id = {
+            id(child): parent
+            for parent in root.iter()
+            for child in list(parent)
+        }
+        measured_unchanged = 0
+        positive_overflow_ratios: List[float] = []
+        for text_element in root.iter(f'{{{SVG_NS}}}text'):
+            if id(text_element) not in unchanged_text_ids:
+                continue
+            if self._has_non_visual_ancestor(
+                text_element,
+                root,
+                parent_by_id,
+            ):
+                continue
+            if (
+                self._is_hidden_element(text_element, parent_by_id)
+                or self._has_zero_opacity(text_element, parent_by_id)
+            ):
+                continue
+            visible_text = ''.join(text_element.itertext())
+            if (
+                not visible_text.strip()
+                or ('{{' in visible_text and '}}' in visible_text)
+            ):
+                continue
+            estimated = self._estimated_text_bounds(
+                text_element,
+                parent_by_id,
+                font_sizes,
+                letter_spacings,
+                include_headroom=True,
+            )
+            if estimated is None:
+                continue
+            _frame_label, frame, _frame_error, frame_is_inferred = (
+                self._roundtrip_text_frame(
+                    text_element,
+                    parent_by_id,
+                )
+            )
+            if frame is None or frame_is_inferred:
+                continue
+            measured_unchanged += 1
+            metrics = self._bounds_overflow_metrics(estimated, frame)
+            if metrics is not None and metrics[1] > 0:
+                positive_overflow_ratios.append(metrics[1])
+
+        calibration = min(
+            max(positive_overflow_ratios, default=0.0),
+            _ROUNDTRIP_TEXT_CALIBRATION_CAP,
+        )
+        source_slot_overflow = self._roundtrip_source_slot_overflow(baseline_root)
+        result['info']['roundtrip_text_calibration'] = {
+            'factor': calibration,
+            'measured_unchanged': measured_unchanged,
+            'positive_unchanged': len(positive_overflow_ratios),
+        }
+        for text_element in root.iter(f'{{{SVG_NS}}}text'):
+            if id(text_element) not in included_text_ids:
+                continue
+            if self._has_non_visual_ancestor(
+                text_element,
+                root,
+                parent_by_id,
+            ):
+                continue
+            if (
+                self._is_hidden_element(text_element, parent_by_id)
+                or self._has_zero_opacity(text_element, parent_by_id)
+            ):
+                continue
+            visible_text = ''.join(text_element.itertext())
+            if (
+                not visible_text.strip()
+                or ('{{' in visible_text and '}}' in visible_text)
+            ):
+                continue
+            estimated = self._estimated_text_bounds(
+                text_element,
+                parent_by_id,
+                font_sizes,
+                letter_spacings,
+                include_headroom=True,
+            )
+            if estimated is None:
+                continue
+            frame_label, frame, frame_error, frame_is_inferred = (
+                self._roundtrip_text_frame(
+                    text_element,
+                    parent_by_id,
+                )
+            )
+            text_label = self._text_diagnostic_label(text_element)
+            if frame is None:
+                detail = f': {frame_error}' if frame_error else ''
+                result['warnings'].append(
+                    f'Cannot verify owning frame for edited {text_label}{detail}; '
+                    'set data-pptx-bounds on the authored text group or group '
+                    'the text with its containing rect; preserve existing imported frames'
+                )
+                continue
+            metrics = self._bounds_overflow_metrics(estimated, frame)
+            if metrics is None or metrics[1] <= 0:
+                continue
+            _axes, horizontal_ratio, _vertical_ratio = metrics
+            corrected_horizontal_ratio = max(
+                horizontal_ratio - calibration,
+                0.0,
+            )
+            if corrected_horizontal_ratio <= 0:
+                continue
+            # The source text of this same slot already reached this far.
+            if horizontal_ratio <= source_slot_overflow.get(
+                self._roundtrip_frame_source_ref(text_element, parent_by_id),
+                0.0,
+            ):
+                continue
+            left, top, right, bottom = estimated
+            frame_left, frame_top, frame_right, frame_bottom = frame
+            overflow_detail = (
+                f'overflow horizontal {corrected_horizontal_ratio:.1%} after '
+                f'{calibration:.1%} same-page source calibration '
+                f'(raw {horizontal_ratio:.1%})'
+                if calibration > 0
+                else f'overflow horizontal {horizontal_ratio:.1%}'
+            )
+            finding = (
+                f'{text_label} exceeds owning frame {frame_label} on the '
+                f'horizontal axis: estimated text ({left:.1f}, {top:.1f})-'
+                f'({right:.1f}, {bottom:.1f}), frame ({frame_left:.1f}, '
+                f'{frame_top:.1f})-({frame_right:.1f}, {frame_bottom:.1f}), '
+                f'{overflow_detail}; shorten or '
+                'reflow the edited text, or '
+                'enlarge its owning frame'
+            )
+            if frame_is_inferred:
+                result['warnings'].append(
+                    f'{finding}; frame inferred from a containing rect sibling; '
+                    'set data-pptx-bounds on the authored text group to declare its bounds'
+                )
+            else:
+                result['errors'].append(finding)
+
+    @staticmethod
+    def _roundtrip_frame_source_ref(
+        text_element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> str | None:
+        """Return the source ref of the object whose frame owns one text."""
+        current: ET.Element | None = text_element
+        while current is not None:
+            if current.get('data-pptx-frame') is not None:
+                return current.get('data-pptx-source-ref')
+            if current.get('data-pptx-bounds') is not None:
+                return None
+            current = parent_by_id.get(id(current))
+        return None
+
+    def _roundtrip_source_slot_overflow(
+        self,
+        baseline_root: ET.Element | None,
+    ) -> Dict[str | None, float]:
+        """Measure how far each imported slot's own source text overflows it."""
+        if baseline_root is None:
+            return {}
+        try:
+            font_sizes = _resolve_project_font_sizes(baseline_root)
+            letter_spacings = _resolve_project_letter_spacings(
+                baseline_root,
+                font_sizes,
+            )
+        except ValueError:
+            return {}
+        parent_by_id = {
+            id(child): parent
+            for parent in baseline_root.iter()
+            for child in list(parent)
+        }
+        overflow: Dict[str | None, float] = {}
+        for text_element in baseline_root.iter(f'{{{SVG_NS}}}text'):
+            source_ref = self._roundtrip_frame_source_ref(
+                text_element,
+                parent_by_id,
+            )
+            if source_ref is None:
+                continue
+            estimated = self._estimated_text_bounds(
+                text_element,
+                parent_by_id,
+                font_sizes,
+                letter_spacings,
+                include_headroom=True,
+            )
+            _label, frame, _error, _inferred = self._roundtrip_text_frame(
+                text_element,
+                parent_by_id,
+            )
+            if estimated is None or frame is None:
+                continue
+            metrics = self._bounds_overflow_metrics(estimated, frame)
+            if metrics is not None and metrics[1] > 0:
+                overflow[source_ref] = max(
+                    overflow.get(source_ref, 0.0),
+                    metrics[1],
+                )
+        return overflow
+
+    @classmethod
+    def _roundtrip_text_frame(
+        cls,
+        text_element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> Tuple[
+        str | None,
+        Tuple[float, float, float, float] | None,
+        str | None,
+        bool,
+    ]:
+        """Resolve owning bounds or a containing rect in the text's own group."""
+        current: ET.Element | None = text_element
+        while current is not None:
+            attribute = (
+                'data-pptx-frame' if current.get('data-pptx-frame') is not None
+                else 'data-pptx-bounds'
+            )
+            raw_frame = current.get(attribute)
+            if raw_frame is not None:
+                label = f'{_element_label(current)} {attribute}'
+                try:
+                    frame = _parse_positive_bounds(raw_frame)
+                except ValueError as exc:
+                    return label, None, f'{label} {exc}', False
+                transformed = cls._transformed_rect_bounds(
+                    current,
+                    frame,
+                    parent_by_id,
+                )
+                if transformed is None:
+                    return (
+                        label,
+                        None,
+                        f'{label} has an unresolved transform',
+                        False,
+                    )
+                return label, transformed, None, False
+            current = parent_by_id.get(id(current))
+
+        if _parse_project_geometry_length is None:
+            return None, None, 'the SVG length parser is unavailable', False
+        parent = parent_by_id.get(id(text_element))
+        if parent is None or _local_name(parent) != 'g':
+            return None, None, None, False
+        try:
+            anchor_x = _parse_project_geometry_length(text_element.get('x') or '0', 'x')
+            anchor_y = _parse_project_geometry_length(text_element.get('y') or '0', 'y')
+        except (TypeError, ValueError):
+            return None, None, 'the text anchor cannot be resolved', False
+        anchor = cls._transformed_rect_bounds(
+            text_element, (anchor_x, anchor_y, 0, 0), parent_by_id,
+        )
+        if anchor is None:
+            return None, None, 'the text anchor has an unresolved transform', False
+        rect_errors: List[str] = []
+        siblings = list(parent)
+        current_index = siblings.index(text_element)
+        rects = sorted(
+            (
+                (abs(index - current_index), index, sibling)
+                for index, sibling in enumerate(siblings)
+                if _local_name(sibling) == 'rect'
+                and sibling.get('data-pptx-role') not in {'decoration', 'background'}
+            ),
+            key=lambda item: (item[0], item[1]),
+        )
+        for _distance, _index, rect in rects:
+            label = _element_label(rect)
+            try:
+                x = _parse_project_geometry_length(rect.get('x') or '0', 'x')
+                y = _parse_project_geometry_length(rect.get('y') or '0', 'y')
+                width = _parse_project_geometry_length(rect.get('width'), 'width')
+                height = _parse_project_geometry_length(rect.get('height'), 'height')
+                if (
+                    not all(math.isfinite(value) for value in (x, y, width, height))
+                    or width <= 0 or height <= 0
+                ):
+                    raise ValueError('must use finite positive width and height')
+            except (TypeError, ValueError) as exc:
+                rect_errors.append(f'{label} {exc}')
+                continue
+            transformed = cls._transformed_rect_bounds(rect, (x, y, width, height), parent_by_id)
+            if transformed is None:
+                rect_errors.append(f'{label} has an unresolved transform')
+            elif (
+                transformed[0] <= anchor[0] <= transformed[2]
+                and transformed[1] <= anchor[1] <= transformed[3]
+            ):
+                return label, transformed, None, True
+        return (
+            None,
+            None,
+            rect_errors[0] if rect_errors else None,
+            False,
+        )
+
+    def _check_canonical_authoring(
+        self,
+        root: ET.Element,
+        result: Dict,
+    ) -> None:
+        """Report SVG that was not compact when authored (advisory).
+
+        The exporter accepts explicit declarations, so drift from the compact
+        form never blocks. ``compact_svg_styles.py --inplace`` applies the
+        deterministic normalization on request for authored project pages; it
+        is not applied to structured template rosters, where per-slide
+        compaction would make shared Master/Layout atoms diverge and shift
+        native fallback hashes. Mirror materialization compacts its own tree
+        before publication.
+        """
+        if not self.canonical_authoring:
+            return
+        errors = canonical_authoring_errors(
+            root,
+            # Authored-preset/native frames can intentionally retain the
+            # helper's exact precision. Imported projections compact their
+            # model-facing frames before publication, where provenance is
+            # still known.
+            compact_native_frames=False,
+        )
+        if not errors:
+            return
+        if self.template_mode:
+            result['warnings'].extend(
+                f"Noncanonical compact authoring: {error} "
+                "(advisory; structured rosters keep their explicit form)"
+                for error in errors
+            )
+            return
+        def normalizer(error: str) -> str:
+            if "page-space metadata" in error:
+                return (
+                    "`python3 scripts/compact_svg_coordinates.py <svg_output> "
+                    "--inplace --keep-native-frames`"
+                )
+            return "`python3 scripts/compact_svg_styles.py <svg_output> --inplace`"
+
+        result['warnings'].extend(
+            f"Noncanonical compact authoring: {error} "
+            f"(advisory; normalize with {normalizer(error)}, "
+            "re-stamp pages that carry Chart/Table fallbacks, and rerun the "
+            "final gate, or leave the explicit form)"
+            for error in errors
+        )
 
     def _parse_xml_root(self, content: str, result: Dict) -> ET.Element | None:
         """Parse the SVG content as well-formed XML.
@@ -1605,6 +2930,7 @@ class SVGQualityChecker:
             'text_elements': text_count,
             'images': image_receipt,
             'icons': icon_count,
+            'effects': self._carrier_effect_receipt(root, parent_by_id),
             'geometry': {
                 'svg_elements': dict(geometry_counts),
                 'preset_shapes': sum(preset_names.values()),
@@ -1614,6 +2940,139 @@ class SVGQualityChecker:
             },
             'native_objects': dict(native_objects),
         }
+
+    @classmethod
+    def _carrier_effect_receipt(
+        cls,
+        root: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> Dict:
+        """Count factual visible effect declarations and resolved references."""
+        ignored_tags = frozenset({
+            'clippath',
+            'defs',
+            'marker',
+            'mask',
+            'pattern',
+            'symbol',
+        })
+        emphasis_properties = (
+            'fill',
+            'font-weight',
+            'font-size',
+            'font-style',
+            'text-decoration',
+            'letter-spacing',
+        )
+        definition_kinds: Dict[str, str] = {}
+        for element in root.iter():
+            definition_id = (element.get('id') or '').strip()
+            if definition_id:
+                definition_kinds[definition_id] = _local_name(element).casefold()
+
+        def declared_value(
+            element: ET.Element,
+            style_values: Dict[str, str],
+            name: str,
+        ) -> str | None:
+            if name in style_values:
+                return style_values[name]
+            return element.get(name)
+
+        def reference_kind(value: str | None) -> str:
+            match = re.fullmatch(
+                r'url\(\s*#([^)]+?)\s*\)',
+                (value or '').strip(),
+                re.IGNORECASE,
+            )
+            return definition_kinds.get(match.group(1), '') if match else ''
+
+        def has_ignored_ancestor(element: ET.Element) -> bool:
+            current: ET.Element | None = element
+            while current is not None and current is not root:
+                if _local_name(current).casefold() in ignored_tags:
+                    return True
+                current = parent_by_id.get(id(current))
+            return False
+
+        effects = Counter({
+            'inline_emphasis_runs': 0,
+            'gradient_uses': 0,
+            'filter_uses': 0,
+            'text_effects': 0,
+        })
+        gradient_kinds = {'lineargradient', 'radialgradient'}
+        text_paint_kinds = gradient_kinds | {'pattern'}
+
+        for element in root.iter():
+            if (
+                element is root
+                or has_ignored_ancestor(element)
+                or cls._has_non_visual_ancestor(element, root, parent_by_id)
+                or cls._is_hidden_element(element, parent_by_id)
+                or cls._has_zero_opacity(element, parent_by_id)
+            ):
+                continue
+
+            style_values = (
+                _parse_inline_style(element.get('style'))
+                if _parse_inline_style is not None
+                else {}
+            )
+            fill_kind = reference_kind(
+                declared_value(element, style_values, 'fill')
+            )
+            raw_stroke = declared_value(element, style_values, 'stroke')
+            stroke_kind = reference_kind(raw_stroke)
+            effects['gradient_uses'] += sum(
+                kind in gradient_kinds for kind in (fill_kind, stroke_kind)
+            )
+
+            raw_filter = declared_value(element, style_values, 'filter')
+            if reference_kind(raw_filter) == 'filter':
+                effects['filter_uses'] += 1
+
+            tag = _local_name(element).casefold()
+            if tag == 'tspan':
+                current = parent_by_id.get(id(element))
+                inside_text = False
+                while current is not None:
+                    if _local_name(current).casefold() == 'text':
+                        inside_text = True
+                        break
+                    current = parent_by_id.get(id(current))
+                if (
+                    inside_text
+                    and not any(
+                        element.get(name) is not None
+                        for name in ('x', 'y', 'dx', 'dy')
+                    )
+                    and any(
+                        name in style_values or element.get(name) is not None
+                        for name in emphasis_properties
+                    )
+                ):
+                    effects['inline_emphasis_runs'] += 1
+
+            if tag in {'text', 'tspan'}:
+                has_filter = (
+                    'filter' in style_values
+                    or element.get('filter') is not None
+                )
+                has_stroke = bool(
+                    raw_stroke
+                    and raw_stroke.strip()
+                    and raw_stroke.strip().casefold() != 'none'
+                )
+                if (
+                    fill_kind in text_paint_kinds
+                    or stroke_kind in text_paint_kinds
+                    or has_filter
+                    or has_stroke
+                ):
+                    effects['text_effects'] += 1
+
+        return dict(effects)
 
     @staticmethod
     def _carrier_native_replacement_kind(element: ET.Element) -> str:
@@ -1712,14 +3171,24 @@ class SVGQualityChecker:
             'max_frame_share': round(max(frame_shares), 4) if frame_shares else 0.0,
         }
 
-    def _check_fonts(self, content: str, result: Dict):
+    def _check_fonts(
+        self,
+        content: str,
+        result: Dict,
+        *,
+        font_families: List[str] | None = None,
+    ):
         """Check font usage.
 
         PPTX stores concrete typefaces per run with no CSS fallback. The
         converter resolves each SVG font stack to exported latin / EA typefaces;
         validate those exported values rather than the visual-preview tail.
         """
-        font_matches = self._font_family_values(content)
+        font_matches = (
+            self._font_family_values(content)
+            if font_families is None
+            else font_families
+        )
 
         if not font_matches:
             return
@@ -1731,16 +3200,39 @@ class SVGQualityChecker:
             )
             return
 
+        warned_unsafe = False
+        warned_redundant = False
         for font_family in font_matches:
-            unsafe = [
-                f"{role}={family}"
-                for role, family in _unsafe_exported_font_faces(font_family).items()
-            ]
-            if unsafe:
-                result['warnings'].append(
-                    "Font stack exports non-PPT-safe typeface(s) to PPTX "
-                    f"({', '.join(unsafe)}): {font_family}"
-                )
+            if not warned_unsafe:
+                unsafe = [
+                    f"{role}={family}"
+                    for role, family in _unsafe_exported_font_faces(font_family).items()
+                ]
+                if unsafe:
+                    result['warnings'].append(
+                        "Font stack exports non-PPT-safe typeface(s) to PPTX "
+                        f"({', '.join(unsafe)}): {font_family} — missing faces "
+                        "substitute to wider OS fallback fonts (e.g. Verdana) "
+                        "and cause unexpected line wraps; use Windows PPT-safe "
+                        "faces (Arial, Segoe UI, Calibri, Cambria, Georgia, "
+                        "Microsoft YaHei, SimSun) unless target-installed"
+                    )
+                    warned_unsafe = True
+            if not warned_redundant and _redundant_font_stack_faces is not None:
+                redundant = _redundant_font_stack_faces(font_family)
+                if redundant:
+                    detail = "; ".join(
+                        f"{role}=[{', '.join(faces)}]"
+                        for role, faces in redundant.items()
+                    )
+                    result['warnings'].append(
+                        "Font stack lists redundant same-script fallback "
+                        f"faces ({detail}): {font_family} — PPTX exports only "
+                        "the first face per script (keep at most one Latin + "
+                        "one CJK face per stack)"
+                    )
+                    warned_redundant = True
+            if warned_unsafe and warned_redundant:
                 break
 
     @staticmethod
@@ -1807,7 +3299,7 @@ class SVGQualityChecker:
             f'Invalid SVG hyperlink: {error}'
             for error in _project_hyperlink_errors(
                 root,
-                slide_count=self._active_slide_count,
+                slide_count=None if self.partial_roster else self._active_slide_count,
             )
         )
 
@@ -1827,9 +3319,24 @@ class SVGQualityChecker:
         text_el: ET.Element,
     ) -> List[Tuple[ET.Element, str]] | None:
         """Return normalized inline runs, or ``None`` for positioned text."""
+        raw_runs = cls._inline_text_segments(text_el, 'default')
+        if raw_runs is None:
+            return None
+        return cls._normalize_source_text_runs(raw_runs)
+
+    @classmethod
+    def _inline_text_segments(
+        cls,
+        container: ET.Element,
+        inherited_xml_space: str,
+        *,
+        include_container_dx: bool = False,
+    ) -> List[Tuple[ET.Element, str, str]] | None:
+        """Collect inline text and empty dx markers, rejecting baseline jumps."""
         if (
             _normalize_project_text_segments is None
             or _resolve_project_xml_space is None
+            or _parse_svg_length is None
         ):
             return None
         raw_runs: List[Tuple[ET.Element, str, str]] = []
@@ -1838,20 +3345,36 @@ class SVGQualityChecker:
             if raw:
                 raw_runs.append((owner, xml_space, raw))
 
-        def collect(container: ET.Element, inherited_xml_space: str) -> bool:
+        def collect(element: ET.Element, inherited: str) -> bool:
             try:
                 xml_space = _resolve_project_xml_space(
-                    container,
-                    inherited_xml_space,
+                    element,
+                    inherited,
                 )
             except ValueError:
                 return False
-            if container.text:
-                append_run(container, container.text, xml_space)
-            for child in list(container):
-                if not cls._is_tspan(child):
+            if (
+                cls._is_tspan(element)
+                and element.get('dx') is not None
+                and (element is not container or include_container_dx)
+            ):
+                try:
+                    dx = _parse_svg_length(element.get('dx'))
+                except ValueError:
                     return False
-                if any(child.get(name) is not None for name in ('x', 'y', 'dx', 'dy')):
+                if dx:
+                    raw_runs.append((element, xml_space, ''))
+            if element.text:
+                append_run(element, element.text, xml_space)
+            for child in list(element):
+                # An inline hyperlink (``<a>`` wrapping ``<tspan>`` runs, the
+                # form native-hyperlinks.md requires) is a transparent style
+                # container: its runs are measured like any other inline run.
+                if not (cls._is_tspan(child) or _local_name(child) == 'a'):
+                    return False
+                if any(child.get(name) is not None for name in ('x', 'y', 'dy')):
+                    return False
+                if child.get('dx') is not None and not cls._is_tspan(child):
                     return False
                 if any(
                     name.startswith('data-paragraph-')
@@ -1861,19 +3384,63 @@ class SVGQualityChecker:
                 if not collect(child, xml_space):
                     return False
                 if child.tail:
-                    append_run(container, child.tail, xml_space)
+                    append_run(element, child.tail, xml_space)
             return True
 
-        if not collect(text_el, 'default'):
+        if not collect(container, inherited_xml_space):
             return None
-        normalized = _normalize_project_text_segments([
+        return raw_runs
+
+    @staticmethod
+    def _normalize_source_text_runs(
+        raw_runs: List[Tuple[ET.Element, str, str]],
+    ) -> List[Tuple[ET.Element, str]]:
+        """Normalize collected segments while retaining their style owner."""
+        normalized = dict(_normalize_project_text_segments([
             (xml_space, raw)
             for _owner, xml_space, raw in raw_runs
-        ])
+        ]))
         return [
-            (raw_runs[index][0], text)
-            for index, text in normalized
+            (owner, normalized.get(index, ''))
+            for index, (owner, _xml_space, raw) in enumerate(raw_runs)
+            if not raw or index in normalized
         ]
+
+    @classmethod
+    def _paragraph_line_text_runs(
+        cls,
+        text_el: ET.Element,
+        line_group: List[ET.Element],
+        synthetic_first: ET.Element | None,
+    ) -> List[Tuple[ET.Element, str]] | None:
+        """Return one classified visual line's normalized source runs."""
+        if (
+            _normalize_project_text_segments is None
+            or _resolve_project_xml_space is None
+        ):
+            return None
+        try:
+            parent_xml_space = _resolve_project_xml_space(text_el, 'default')
+        except ValueError:
+            return None
+
+        raw_runs: List[Tuple[ET.Element, str, str]] = []
+        for member in line_group:
+            if member is synthetic_first:
+                if member.text:
+                    raw_runs.append((text_el, parent_xml_space, member.text))
+                continue
+            member_runs = cls._inline_text_segments(
+                member,
+                parent_xml_space,
+                include_container_dx=member is not line_group[0],
+            )
+            if member_runs is None:
+                return None
+            raw_runs.extend(member_runs)
+            if member.tail:
+                raw_runs.append((text_el, parent_xml_space, member.tail))
+        return cls._normalize_source_text_runs(raw_runs)
 
     @staticmethod
     def _unchanged_txbody_group_ids(
@@ -1942,6 +3509,22 @@ class SVGQualityChecker:
         source_runs = cls._single_line_text_runs(text_el)
         if source_runs is None:
             return None
+        return cls._resolved_text_runs(
+            source_runs,
+            parent_by_id,
+            font_sizes,
+            letter_spacings,
+        )
+
+    @classmethod
+    def _resolved_text_runs(
+        cls,
+        source_runs: List[Tuple[ET.Element, str]],
+        parent_by_id: Dict[int, ET.Element],
+        font_sizes: Dict[int, float],
+        letter_spacings: Dict[int, float],
+    ) -> List[Dict]:
+        """Resolve run metrics shared by single and classified text lines."""
         resolved: List[Dict] = []
         for owner, text in source_runs:
             raw_weight = (
@@ -2019,6 +3602,12 @@ class SVGQualityChecker:
                 'opacity_chain': tuple(reversed(opacity_chain)),
                 'inline_formula': owner.get(_INLINE_FORMULA_ATTR),
             })
+            if not text:
+                resolved[-1]['_inline_dx'] = _parse_svg_length(
+                    owner.get('dx'),
+                    font_size=font_sizes[id(owner)],
+                )
+                resolved[-1]['inline_formula'] = None
         return cls._coalesce_checker_text_runs(resolved)
 
     @staticmethod
@@ -2050,7 +3639,7 @@ class SVGQualityChecker:
         merged: List[Dict] = []
         previous_signature: Tuple | None = None
         for run in runs:
-            if run.get('inline_formula') is not None:
+            if run.get('inline_formula') is not None or '_inline_dx' in run:
                 merged.append(run)
                 previous_signature = None
                 continue
@@ -2099,6 +3688,8 @@ class SVGQualityChecker:
         self,
         root: ET.Element,
         result: Dict,
+        *,
+        included_text_ids: set[int] | None = None,
     ) -> None:
         """Reject measurable run advances or frames with non-positive geometry."""
         helpers = (
@@ -2125,6 +3716,11 @@ class SVGQualityChecker:
         unchanged_groups = self._unchanged_txbody_group_ids(root)
         errors: List[str] = []
         for text_el in root.iter(f'{{{SVG_NS}}}text'):
+            if (
+                included_text_ids is not None
+                and id(text_el) not in included_text_ids
+            ):
+                continue
             chain: List[ET.Element] = []
             current: ET.Element | None = text_el
             while current is not None:
@@ -2180,8 +3776,123 @@ class SVGQualityChecker:
         if _parse_project_geometry_length is None:
             return None
         children = list(text_el)
-        if not children or (text_el.text or '').strip():
+        if not children:
             return None
+        line_groups = None
+        synthetic_first = None
+        leads_with_inline_run = (
+            cls._is_tspan(children[0]) and not cls._is_line_tspan(children[0])
+        )
+        if (text_el.text or '').strip() or leads_with_inline_run:
+            if _classify_paragraph_block is None:
+                return None
+            paragraph = _classify_paragraph_block(
+                text_el,
+                preserve_line_breaks=True,
+            )
+            if paragraph is None:
+                return None
+            _base, _extras, _breaks, line_groups, synthetic_first = paragraph
+        elif any(
+            descendant.get('dx') is not None
+            for child in children
+            if not cls._is_line_tspan(child)
+            for descendant in child.iter()
+        ):
+            line_groups = []
+            for child in children:
+                if not (cls._is_tspan(child) or _local_name(child) == 'a'):
+                    return None
+                if cls._is_line_tspan(child):
+                    line_groups.append([child])
+                elif line_groups:
+                    line_groups[-1].append(child)
+                else:
+                    return None
+        if line_groups is not None:
+            try:
+                current_y = _parse_project_geometry_length(
+                    text_el.get('y') or '0',
+                    'y',
+                )
+                parent_x = _parse_project_geometry_length(
+                    text_el.get('x') or '0',
+                    'x',
+                )
+            except ValueError:
+                return None
+
+            lines: List[
+                Tuple[ET.Element, float, float, List[Dict], float]
+            ] = []
+            for line_group in line_groups:
+                starter = line_group[0]
+                if starter is synthetic_first:
+                    line_element = text_el
+                    line_x = parent_x
+                    line_y = current_y
+                else:
+                    if starter.get('x') is None:
+                        return None
+                    line_element = starter
+                    try:
+                        line_x = _parse_project_geometry_length(
+                            starter.get('x'),
+                            'x',
+                        )
+                        line_y = (
+                            _parse_project_geometry_length(
+                                starter.get('y'),
+                                'y',
+                            )
+                            if starter.get('y') is not None
+                            else current_y
+                        )
+                        if starter.get('dx') is not None:
+                            line_x += _parse_project_geometry_length(
+                                starter.get('dx'),
+                                'dx',
+                            )
+                        if starter.get('dy') is not None:
+                            line_y += _parse_project_geometry_length(
+                                starter.get('dy'),
+                                'dy',
+                            )
+                    except ValueError:
+                        return None
+
+                current_y = line_y
+                source_runs = cls._paragraph_line_text_runs(
+                    text_el,
+                    line_group,
+                    synthetic_first,
+                )
+                if source_runs is None:
+                    return None
+                try:
+                    runs = cls._resolved_text_runs(
+                        source_runs,
+                        parent_by_id,
+                        font_sizes,
+                        letter_spacings,
+                    )
+                except (KeyError, TypeError, ValueError):
+                    return None
+                if not runs:
+                    continue
+                try:
+                    font_size = max(float(run['font_size']) for run in runs)
+                except (KeyError, TypeError, ValueError):
+                    return None
+                lines.append((
+                    line_element,
+                    line_x,
+                    line_y,
+                    runs,
+                    font_size,
+                ))
+            return lines or None
+
         if any(
             not cls._is_tspan(child)
             or not cls._is_line_tspan(child)
@@ -2301,17 +4012,105 @@ class SVGQualityChecker:
         )
 
     @classmethod
-    def _estimated_text_bounds(
+    def _imported_model_text_lines(
         cls,
         text_el: ET.Element,
         parent_by_id: Dict[int, ET.Element],
         font_sizes: Dict[int, float],
         letter_spacings: Dict[int, float],
-        *,
-        include_headroom: bool = True,
-    ) -> Tuple[float, float, float, float] | None:
-        """Estimate one single- or multi-line text carrier's visual bounds."""
+    ) -> List[Tuple[ET.Element, float, float, List[Dict], float]] | None:
+        """Measure an imported ``lines`` / ``paragraphs`` text one row per tspan.
+
+        ``pptx_to_svg.py --roundtrip`` projects multi-line source text as
+        nested ``<tspan>`` rows without ``x`` / ``dy`` and records the row
+        advance in ``data-paragraph-line-height``; the exporter reads that
+        model, so the estimator must not measure the rows as one line.
+        """
+        if text_el.get('data-pptx-text-model') not in {'lines', 'paragraphs'}:
+            return None
+        if _parse_project_geometry_length is None:
+            return None
+        try:
+            base_x = _parse_project_geometry_length(text_el.get('x') or '0', 'x')
+            base_y = _parse_project_geometry_length(text_el.get('y') or '0', 'y')
+        except ValueError:
+            return None
+        source_runs: List[Tuple[ET.Element, str]] = []
+
+        def collect(element: ET.Element) -> None:
+            if element.text and element.text.strip():
+                source_runs.append((element, re.sub(r'\s+', ' ', element.text)))
+            for child in list(element):
+                if _local_name(child) not in {'tspan', 'a'}:
+                    continue
+                collect(child)
+                if child.tail and child.tail.strip():
+                    source_runs.append((element, re.sub(r'\s+', ' ', child.tail)))
+
+        collect(text_el)
+        if not source_runs:
+            return None
+
+        def row_of(owner: ET.Element) -> ET.Element | None:
+            current: ET.Element | None = owner
+            while current is not None and current is not text_el:
+                parent = parent_by_id.get(id(current))
+                if parent is text_el:
+                    return current
+                current = parent
+            return None
+
+        rows: List[Tuple[ET.Element | None, List[Tuple[ET.Element, str]]]] = []
+        for owner, text in source_runs:
+            row = row_of(owner)
+            if rows and rows[-1][0] is row:
+                rows[-1][1].append((owner, text))
+            else:
+                rows.append((row, [(owner, text)]))
+        try:
+            line_height = float(text_el.get('data-paragraph-line-height') or 0)
+        except ValueError:
+            line_height = 0.0
+        lines: List[Tuple[ET.Element, float, float, List[Dict], float]] = []
+        y = base_y
+        try:
+            for index, (row, row_runs) in enumerate(rows):
+                resolved = cls._resolved_text_runs(
+                    row_runs,
+                    parent_by_id,
+                    font_sizes,
+                    letter_spacings,
+                )
+                if not resolved:
+                    continue
+                size = max(float(run['font_size']) for run in resolved)
+                if index > 0:
+                    y += line_height if line_height > 0 else size * 1.2
+                    if row is not None:
+                        y += float(row.get('data-paragraph-space-before') or 0)
+                lines.append((row if row is not None else text_el, base_x, y, resolved, size))
+        except (KeyError, TypeError, ValueError):
+            return None
+        return lines or None
+
+    @classmethod
+    def _resolved_text_lines(
+        cls,
+        text_el: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+        font_sizes: Dict[int, float],
+        letter_spacings: Dict[int, float],
+    ) -> List[Tuple[ET.Element, float, float, List[Dict], float]] | None:
+        """Resolve one text carrier into the lines used by width estimation."""
         lines: List[Tuple[ET.Element, float, float, List[Dict], float]] | None
+        model_lines = cls._imported_model_text_lines(
+            text_el,
+            parent_by_id,
+            font_sizes,
+            letter_spacings,
+        )
+        if model_lines:
+            return model_lines
         try:
             runs = cls._resolved_single_line_text_runs(
                 text_el,
@@ -2339,7 +4138,187 @@ class SVGQualityChecker:
                 font_sizes,
                 letter_spacings,
             )
-        if not lines:
+        return lines or None
+
+    @classmethod
+    def _estimated_text_line_polygons(
+        cls,
+        text_el: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+        font_sizes: Dict[int, float],
+        letter_spacings: Dict[int, float],
+        *,
+        include_headroom: bool = False,
+    ) -> List[Tuple[Tuple[Tuple[float, float], ...], float, bool]] | None:
+        """Return per-line transformed 4-corner quads ``(corners, font_size, axis_aligned)``."""
+        if any(helper is None for helper in (
+            _estimate_single_line_text_frame_width,
+            _IDENTITY_MATRIX,
+            _matrix_multiply,
+            _parse_project_text_anchor,
+            _parse_transform_matrix,
+            _transform_point,
+        )):
+            return None
+        lines = cls._resolved_text_lines(
+            text_el,
+            parent_by_id,
+            font_sizes,
+            letter_spacings,
+        )
+        if lines is None:
+            return None
+
+        polygons: List[Tuple[Tuple[Tuple[float, float], ...], float, bool]] = []
+        for line_el, x, y, line_runs, font_size in lines:
+            try:
+                width = float(_estimate_single_line_text_frame_width(
+                    line_runs,
+                    include_headroom=include_headroom,
+                ))
+                raw_anchor = (
+                    _effective_presentation_value(
+                        line_el,
+                        'text-anchor',
+                        parent_by_id,
+                    )
+                    or 'start'
+                ).strip().lower()
+                anchor = _parse_project_text_anchor(raw_anchor).value
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(value) for value in (x, y, width, font_size)):
+                continue
+            if width <= 0 or font_size <= 0:
+                continue
+            if anchor == 'middle':
+                left, right = x - width / 2, x + width / 2
+            elif anchor == 'end':
+                left, right = x - width, x
+            elif anchor == 'start':
+                left, right = x, x + width
+            else:
+                continue
+            ascent, descent = cls._text_line_vertical_extent(line_runs, font_size)
+            top, bottom = y - ascent, y + descent
+            matrix = cls._accumulated_transform_matrix(line_el, parent_by_id)
+            if matrix is None:
+                continue
+            try:
+                corners = tuple(
+                    _transform_point(matrix, cx, cy)
+                    for cx, cy in (
+                        (left, top),
+                        (right, top),
+                        (right, bottom),
+                        (left, bottom),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+            axis_aligned = (
+                abs(float(matrix[1])) < 1e-9 and abs(float(matrix[2])) < 1e-9
+            )
+            polygons.append((corners, font_size, axis_aligned))
+        return polygons or None
+
+    @staticmethod
+    def _is_invisible_text_paint(
+        element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> bool:
+        """Return whether a text element has neither visible fill nor visible stroke."""
+        fill = (_effective_presentation_value(element, 'fill', parent_by_id) or '#000000').strip().lower()
+        fill_op_raw = _effective_presentation_value(element, 'fill-opacity', parent_by_id)
+        fill_op = 1.0
+        if fill_op_raw is not None:
+            try:
+                val = fill_op_raw.strip()
+                fill_op = float(val[:-1]) / 100.0 if val.endswith('%') else float(val)
+            except ValueError:
+                fill_op = 1.0
+        has_fill = fill not in {'none', 'transparent'} and fill_op > 0.0
+
+        stroke = (_effective_presentation_value(element, 'stroke', parent_by_id) or 'none').strip().lower()
+        stroke_op_raw = _effective_presentation_value(element, 'stroke-opacity', parent_by_id)
+        stroke_op = 1.0
+        if stroke_op_raw is not None:
+            try:
+                val = stroke_op_raw.strip()
+                stroke_op = float(val[:-1]) / 100.0 if val.endswith('%') else float(val)
+            except ValueError:
+                stroke_op = 1.0
+        stroke_w_raw = _effective_presentation_value(element, 'stroke-width', parent_by_id)
+        stroke_w = 1.0
+        if stroke_w_raw is not None:
+            try:
+                stroke_w = float(stroke_w_raw.strip().rstrip('px'))
+            except ValueError:
+                stroke_w = 1.0
+        has_stroke = stroke not in {'none', 'transparent'} and stroke_op > 0.0 and stroke_w > 0.0
+        return not has_fill and not has_stroke
+
+    @classmethod
+    def _quads_overlap_depth(
+        cls,
+        quad_a: Tuple[Tuple[float, float], ...],
+        axis_a: bool,
+        quad_b: Tuple[Tuple[float, float], ...],
+        axis_b: bool,
+    ) -> Tuple[float, float] | None:
+        """Return ``(overlap_x, overlap_y)`` for AABBs or ``(penetration, penetration)`` via 2D SAT."""
+        xs_a = [p[0] for p in quad_a]
+        ys_a = [p[1] for p in quad_a]
+        xs_b = [p[0] for p in quad_b]
+        ys_b = [p[1] for p in quad_b]
+        ow, oh = cls._bounds_overlap_dimensions(
+            (min(xs_a), min(ys_a), max(xs_a), max(ys_a)),
+            (min(xs_b), min(ys_b), max(xs_b), max(ys_b)),
+        )
+        if ow <= 0.0 or oh <= 0.0:
+            return None
+        if axis_a and axis_b:
+            return ow, oh
+
+        min_penetration = float('inf')
+        for poly in (quad_a, quad_b):
+            for idx in range(len(poly)):
+                x1, y1 = poly[idx]
+                x2, y2 = poly[(idx + 1) % len(poly)]
+                ex, ey = x2 - x1, y2 - y1
+                length = math.hypot(ex, ey)
+                if length <= 1e-9:
+                    continue
+                nx, ny = -ey / length, ex / length
+                proj_a = [p[0] * nx + p[1] * ny for p in quad_a]
+                proj_b = [p[0] * nx + p[1] * ny for p in quad_b]
+                overlap = min(max(proj_a), max(proj_b)) - max(min(proj_a), min(proj_b))
+                if overlap <= 0.0:
+                    return None
+                if overlap < min_penetration:
+                    min_penetration = overlap
+        if not math.isfinite(min_penetration) or min_penetration <= 0.0:
+            return None
+        return min_penetration, min_penetration
+
+    @classmethod
+    def _estimated_text_bounds(
+        cls,
+        text_el: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+        font_sizes: Dict[int, float],
+        letter_spacings: Dict[int, float],
+        *,
+        include_headroom: bool = True,
+    ) -> Tuple[float, float, float, float] | None:
+        """Estimate one single- or multi-line text carrier's visual bounds."""
+        lines = cls._resolved_text_lines(
+            text_el,
+            parent_by_id,
+            font_sizes,
+            letter_spacings,
+        )
+        if lines is None:
             return None
 
         bounds = [
@@ -2370,29 +4349,12 @@ class SVGQualityChecker:
         parent_by_id: Dict[int, ET.Element],
     ):
         """Return the element-to-root transform matrix when available."""
-        if any(helper is None for helper in (
-            _IDENTITY_MATRIX,
-            _matrix_multiply,
-            _parse_transform_matrix,
-        )):
+        if _accumulated_matrix is None:
             return None
-        chain: List[ET.Element] = []
-        current: ET.Element | None = element
-        while current is not None:
-            chain.append(current)
-            current = parent_by_id.get(id(current))
-        matrix = _IDENTITY_MATRIX
         try:
-            for current in reversed(chain):
-                raw_transform = current.get('transform')
-                if raw_transform:
-                    matrix = _matrix_multiply(
-                        matrix,
-                        _parse_transform_matrix(raw_transform),
-                    )
+            return _accumulated_matrix(element, parent_by_id)
         except (TypeError, ValueError):
             return None
-        return matrix
 
     @classmethod
     def _transformed_rect_bounds(
@@ -2455,6 +4417,114 @@ class SVGQualityChecker:
         if rendered_w <= 0 or rendered_h <= 0:
             return None
         return rendered_w, rendered_h
+
+    @classmethod
+    def _text_width_diagnostic(
+        cls,
+        text_element: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+        font_sizes: Dict[int, float],
+        letter_spacings: Dict[int, float],
+        *,
+        container_width: float,
+        include_headroom: bool,
+    ) -> str | None:
+        """Summarize the overflowing line's effective per-cluster width."""
+        if (
+            _estimate_single_line_text_frame_width is None
+            or _is_cjk_char is None
+            or _split_project_text_clusters is None
+            or not math.isfinite(container_width)
+            or container_width <= 0
+        ):
+            return None
+        lines = cls._resolved_text_lines(
+            text_element,
+            parent_by_id,
+            font_sizes,
+            letter_spacings,
+        )
+        if lines is None:
+            return None
+
+        widest: Tuple[float, List[str], float] | None = None
+        for line_element, _x, _y, runs, _font_size in lines:
+            clusters: List[str] = []
+            weighted_font_size = 0.0
+            try:
+                for run in runs:
+                    run_clusters = [
+                        cluster
+                        for cluster in _split_project_text_clusters(
+                            str(run.get('text', ''))
+                        )
+                        if not cluster.isspace()
+                    ]
+                    run_font_size = float(run['font_size'])
+                    clusters.extend(run_clusters)
+                    weighted_font_size += run_font_size * len(run_clusters)
+                raw_width = float(_estimate_single_line_text_frame_width(
+                    runs,
+                    include_headroom=include_headroom,
+                ))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not clusters or not math.isfinite(raw_width) or raw_width <= 0:
+                continue
+            transformed = cls._transformed_rect_edge_lengths(
+                line_element,
+                (0.0, 0.0, raw_width, 1.0),
+                parent_by_id,
+            )
+            rendered_width = transformed[0] if transformed is not None else raw_width
+            if not math.isfinite(rendered_width) or rendered_width <= 0:
+                continue
+            rendered_font_size = (
+                weighted_font_size
+                / len(clusters)
+                * rendered_width
+                / raw_width
+            )
+            if widest is None or rendered_width > widest[0]:
+                widest = rendered_width, clusters, rendered_font_size
+
+        if widest is None:
+            return None
+        rendered_width, clusters, rendered_font_size = widest
+        per_cluster = rendered_width / len(clusters)
+        if not math.isfinite(per_cluster) or per_cluster <= 0:
+            return None
+
+        cjk_clusters = [
+            any(_is_cjk_char(ch) for ch in cluster)
+            for cluster in clusters
+        ]
+        if all(cjk_clusters):
+            cluster_label = 'CJK char'
+        elif not any(cjk_clusters) and all(
+            all(ord(ch) < 128 for ch in cluster)
+            for cluster in clusters
+        ):
+            cluster_label = 'Latin char'
+        else:
+            cluster_label = 'mixed char'
+
+        font_size = (
+            f'{rendered_font_size:.0f}'
+            if math.isclose(rendered_font_size, round(rendered_font_size), abs_tol=0.05)
+            else f'{rendered_font_size:.1f}'
+        )
+        width = (
+            f'{container_width:.0f}'
+            if math.isclose(container_width, round(container_width), abs_tol=0.05)
+            else f'{container_width:.1f}'
+        )
+        headroom = 'incl. headroom' if include_headroom else 'without headroom'
+        fits = max(0, math.floor(container_width / per_cluster))
+        return (
+            f'≈{per_cluster:.1f} px per {cluster_label} at {font_size}px '
+            f'{headroom}; ≈{fits} chars fit in {width} px'
+        )
 
     @staticmethod
     def _resolved_root_module_bounds(
@@ -2530,6 +4600,19 @@ class SVGQualityChecker:
             or top >= other_bottom
         )
 
+    @staticmethod
+    def _bounds_overlap_dimensions(
+        first: Tuple[float, float, float, float],
+        second: Tuple[float, float, float, float],
+    ) -> Tuple[float, float]:
+        """Return positive intersection width and height for two bounds."""
+        left, top, right, bottom = first
+        other_left, other_top, other_right, other_bottom = second
+        return (
+            max(min(right, other_right) - max(left, other_left), 0.0),
+            max(min(bottom, other_bottom) - max(top, other_top), 0.0),
+        )
+
     @classmethod
     def _is_off_canvas_morph_group(
         cls,
@@ -2546,6 +4629,25 @@ class SVGQualityChecker:
         )
 
     @classmethod
+    def _root_module_overlap_exempt(
+        cls,
+        group: ET.Element,
+        *,
+        structured_page: bool,
+        canvas: Tuple[float, float, float, float] | None,
+    ) -> bool:
+        """Return whether one root group is not an ordinary module zone."""
+        role = (group.get('data-pptx-role') or '').strip().lower()
+        if role in _STRUCTURAL_ROLES:
+            return True
+        if structured_page and group.get('data-pptx-placeholder') is not None:
+            return True
+        return (
+            canvas is not None
+            and cls._is_off_canvas_morph_group(group, canvas)
+        )
+
+    @classmethod
     def _record_bounds_overflow(
         cls,
         result: Dict,
@@ -2555,6 +4657,7 @@ class SVGQualityChecker:
         container: str,
         outer: Tuple[float, float, float, float],
         repair: str,
+        width_diagnostic: str | None = None,
     ) -> None:
         """Record a warning through 5% overflow and an error above it."""
         metrics = cls._bounds_overflow_metrics(inner, outer)
@@ -2578,14 +4681,20 @@ class SVGQualityChecker:
         )
         left, top, right, bottom = inner
         outer_left, outer_top, outer_right, outer_bottom = outer
+        width_suffix = (
+            f'; {width_diagnostic}'
+            if horizontal_ratio > 0 and width_diagnostic
+            else ''
+        )
         bucket.append(
             f'{subject} exceeds {container} on the {axes} axis: '
             f'content ({left:.1f}, {top:.1f})-({right:.1f}, '
             f'{bottom:.1f}), container ({outer_left:.1f}, '
             f'{outer_top:.1f})-({outer_right:.1f}, '
             f'{outer_bottom:.1f}), overflow horizontal '
-            f'{horizontal_ratio:.1%}, vertical {vertical_ratio:.1%}; '
-            f'{repair}'
+            f'{horizontal_ratio:.1%}, vertical {vertical_ratio:.1%} '
+            f'(error above {_BOUNDS_OVERFLOW_ERROR_RATIO:.0%}); '
+            f'{repair}{width_suffix}'
         )
 
     @classmethod
@@ -2596,6 +4705,7 @@ class SVGQualityChecker:
         subject: str,
         inner: Tuple[float, float, float, float],
         canvas: Tuple[float, float, float, float],
+        width_diagnostic: str | None = None,
     ) -> bool:
         """Record one page-boundary error and return whether it overflowed."""
         metrics = cls._bounds_overflow_metrics(inner, canvas)
@@ -2604,6 +4714,11 @@ class SVGQualityChecker:
         axes, horizontal_ratio, vertical_ratio = metrics
         left, top, right, bottom = inner
         canvas_left, canvas_top, canvas_right, canvas_bottom = canvas
+        width_suffix = (
+            f'; {width_diagnostic}'
+            if horizontal_ratio > 0 and width_diagnostic
+            else ''
+        )
         result['errors'].append(
             f'{subject} exceeds the root viewBox on the {axes} axis: '
             f'content ({left:.1f}, {top:.1f})-({right:.1f}, '
@@ -2612,6 +4727,7 @@ class SVGQualityChecker:
             f'{canvas_bottom:.1f}), overflow horizontal '
             f'{horizontal_ratio:.1%}, vertical {vertical_ratio:.1%}; '
             'move or reflow the text until its estimated bounds stay on-page'
+            f'{width_suffix}'
         )
         return True
 
@@ -2638,29 +4754,84 @@ class SVGQualityChecker:
         element: ET.Element,
         parent_by_id: Dict[int, ET.Element],
     ) -> bool:
-        """Return whether inherited display or visibility hides an element."""
-        current: ET.Element | None = element
+        """Resolve ordinary suppression and empty clips before measuring visuals."""
+        if _svg_hidden_reason is not None and _svg_hidden_reason(element, parent_by_id) is not None:
+            return True
+        if _empty_clip_path_reason is None or _project_definition_index is None:
+            return False
+        clipped = []
+        root = element
+        current = element
         while current is not None:
-            style_values = (
-                _parse_inline_style(current.get('style'))
-                if _parse_inline_style is not None
-                else {}
-            )
-            display = style_values.get('display')
-            if display is None:
-                display = current.get('display')
-            if display and display.strip().lower() == 'none':
-                return True
+            if current.get('clip-path') is not None:
+                clipped.append(current)
+            root = current
             current = parent_by_id.get(id(current))
-        visibility = (
-            _effective_presentation_value(
-                element,
-                'visibility',
-                parent_by_id,
+        if not clipped:
+            return False
+        definitions, _duplicates = _project_definition_index(root)
+        return any(_empty_clip_path_reason(item, definitions, parent_by_id) for item in clipped)
+
+    def _check_hidden_elements(self, root: ET.Element, result: Dict) -> None:
+        """Advise which hidden SVG objects will be omitted during native export."""
+        if _collect_hidden_visuals is None:
+            return
+        for element, reason in _collect_hidden_visuals(root):
+            result['warnings'].append(
+                f'Hidden element {_element_label(element)} will not be exported '
+                f'({reason}, including inherited state); advisory only'
             )
-            or ''
-        ).strip().lower()
-        return visibility in {'hidden', 'collapse'}
+
+    def _check_shape_coordinate_ranges(self, root: ET.Element, result: Dict) -> None:
+        """Check ordinary shape frames with the exporter's OOXML range validator."""
+        if _rect_to_dml_xfrm is None or _parse_project_geometry_length is None:
+            return
+        parents = {id(child): parent for parent in root.iter() for child in parent}
+
+        def visit(element: ET.Element) -> None:
+            tag = _local_name(element)
+            if tag in {'defs', 'metadata', 'title', 'desc', 'style'}:
+                return
+            if (
+                tag in {'rect', 'image', 'circle', 'ellipse'}
+                and element.get('data-pptx-frame') is None
+                and not self._is_hidden_element(element, parents)
+            ):
+                styles = _parse_inline_style(element.get('style')) if _parse_inline_style else {}
+
+                def length(name: str) -> float:
+                    return _parse_project_geometry_length(styles.get(name, element.get(name, '0')), name)
+
+                try:
+                    if tag in {'rect', 'image'}:
+                        frame = (length('x'), length('y'), length('width'), length('height'))
+                    else:
+                        if tag == 'circle':
+                            rx = ry = length('r')
+                        else:
+                            rx, ry = _resolve_project_radii(element)
+                        frame = (length('cx') - rx, length('cy') - ry, rx * 2, ry * 2)
+                    matrix = self._accumulated_transform_matrix(element, parents)
+                    if matrix is not None and frame[2] > 0 and frame[3] > 0:
+                        _rect_to_dml_xfrm(*frame, matrix)
+                    elif tag != 'image' and 0 in frame[2:]:
+                        # Report ordinary SVG primitives without hard-failing
+                        # imported previews or treating a line as an area.
+                        result['warnings'].append(
+                            f'{_element_label(element)} has zero area and will not render. '
+                            'Use positive dimensions or a line for a stroked segment.'
+                        )
+                except ValueError as exc:
+                    # Other geometry/transform grammar errors have their own checks.
+                    if 'OOXML' in str(exc):
+                        result['errors'].append(
+                            f'{_element_label(element)}: {exc}; reduce the shape '
+                            'coordinates or dimensions before export'
+                        )
+            for child in element:
+                visit(child)
+
+        visit(root)
 
     @staticmethod
     def _has_zero_opacity(
@@ -2836,13 +5007,17 @@ class SVGQualityChecker:
                 )
 
         missing: List[str] = []
+        bounded_root_groups: List[
+            Tuple[ET.Element, Tuple[float, float, float, float]]
+        ] = []
         root_groups = [
             child
             for child in list(root)
             if _local_name(child) == 'g'
         ]
         require_bounds = (
-            self.template_mode
+            self.canonical_authoring
+            or self.template_mode
             or root.get('data-pptx-page-role') is not None
             or any(
                 root.get(attribute) is not None
@@ -2870,7 +5045,10 @@ class SVGQualityChecker:
                 continue
 
             resolved = self._resolved_root_module_bounds(group)
-            if resolved is None or canvas is None:
+            if resolved is None:
+                continue
+            bounded_root_groups.append((group, resolved[1]))
+            if canvas is None:
                 continue
             if self._is_off_canvas_morph_group(group, canvas):
                 continue
@@ -2885,6 +5063,44 @@ class SVGQualityChecker:
                     'keep the root module subcanvas inside the SVG viewBox'
                 ),
             )
+
+        structured_page = all(
+            (root.get(attribute) or '').strip()
+            for attribute in _PPTX_ROOT_STRUCTURE_ATTRS
+        )
+        for index, (first_group, first_bounds) in enumerate(
+            bounded_root_groups,
+        ):
+            if self._root_module_overlap_exempt(
+                first_group,
+                structured_page=structured_page,
+                canvas=canvas,
+            ):
+                continue
+            for second_group, second_bounds in bounded_root_groups[index + 1:]:
+                if self._root_module_overlap_exempt(
+                    second_group,
+                    structured_page=structured_page,
+                    canvas=canvas,
+                ):
+                    continue
+                overlap_width, overlap_height = self._bounds_overlap_dimensions(
+                    first_bounds,
+                    second_bounds,
+                )
+                if (
+                    overlap_width <= _BOUNDS_OVERFLOW_TOLERANCE
+                    or overlap_height <= _BOUNDS_OVERFLOW_TOLERANCE
+                ):
+                    continue
+                result.setdefault('info', {}).setdefault(
+                    'overlapping_root_bounds',
+                    [],
+                ).append(
+                    f'{_element_label(first_group)} {_BOUNDS_ATTR} overlaps '
+                    f'{_element_label(second_group)} {_BOUNDS_ATTR} by '
+                    f'{overlap_width:.1f}px x {overlap_height:.1f}px'
+                )
 
         if missing:
             sample = '; '.join(missing[:3])
@@ -2903,6 +5119,8 @@ class SVGQualityChecker:
         self,
         root: ET.Element,
         result: Dict,
+        *,
+        included_text_ids: set[int] | None = None,
     ) -> None:
         """Validate visible text against page and root-module bounds."""
         helpers = (
@@ -2940,15 +5158,20 @@ class SVGQualityChecker:
             int,
             Tuple[float, float, float, float],
         ] = {}
+        line_polygons_by_id: Dict[
+            int,
+            List[Tuple[Tuple[Tuple[float, float], ...], float, bool]],
+        ] = {}
+        collision_candidates: List[
+            Tuple[ET.Element, ET.Element, List[Tuple[Tuple[Tuple[float, float], ...], float, bool]]]
+        ] = []
         page_overflow_text_ids: set[int] = set()
         unverified: List[str] = []
+        structured_page = all(
+            (root.get(attribute) or '').strip()
+            for attribute in _PPTX_ROOT_STRUCTURE_ATTRS
+        )
         for text_element in root.iter(f'{{{SVG_NS}}}text'):
-            if self._has_ancestor_id(
-                text_element,
-                parent_by_id,
-                unchanged_groups,
-            ):
-                continue
             if self._has_non_visual_ancestor(
                 text_element,
                 root,
@@ -2958,23 +5181,82 @@ class SVGQualityChecker:
             if self._is_hidden_element(text_element, parent_by_id):
                 continue
             visible_text = ''.join(text_element.itertext())
+            marker_text = '{{' in visible_text and '}}' in visible_text
+            slot = parent_by_id.get(id(text_element))
+            template_carrier = (
+                self.template_mode
+                and text_element.get('data-pptx-carrier') == 'true'
+                and slot is not None
+                and slot.get('data-pptx-placeholder') is not None
+            )
+            if not visible_text.strip() or (marker_text and not template_carrier):
+                continue
+
+            direct_child = text_element
+            parent = parent_by_id.get(id(direct_child))
+            while parent is not None and parent is not root:
+                direct_child = parent
+                parent = parent_by_id.get(id(direct_child))
+
             if (
-                not visible_text.strip()
-                or ('{{' in visible_text and '}}' in visible_text)
+                not marker_text
+                and not self._has_zero_opacity(text_element, parent_by_id)
+                and not self._is_invisible_text_paint(text_element, parent_by_id)
+            ):
+                exempt_owner = (
+                    parent is root
+                    and _local_name(direct_child) == 'g'
+                    and self._root_module_overlap_exempt(
+                        direct_child,
+                        structured_page=structured_page,
+                        canvas=canvas,
+                    )
+                )
+                if not exempt_owner:
+                    line_polys = self._estimated_text_line_polygons(
+                        text_element,
+                        parent_by_id,
+                        font_sizes,
+                        letter_spacings,
+                        include_headroom=False,
+                    )
+                    if line_polys:
+                        line_polygons_by_id[id(text_element)] = line_polys
+                        collision_candidates.append(
+                            (direct_child, text_element, line_polys)
+                        )
+
+            if (
+                included_text_ids is not None
+                and id(text_element) not in included_text_ids
             ):
                 continue
+            if self._has_ancestor_id(
+                text_element,
+                parent_by_id,
+                unchanged_groups,
+            ):
+                continue
+
             estimated = self._estimated_text_bounds(
                 text_element,
                 parent_by_id,
                 font_sizes,
                 letter_spacings,
-                include_headroom=False,
+                include_headroom=True,
             )
+            if estimated is not None and marker_text:
+                # A token has no content-width contract, but its carrier still
+                # has the same baseline/line-box contract as a generated page.
+                resolved_slot = self._resolved_root_module_bounds(slot)
+                if resolved_slot is not None:
+                    boundary = resolved_slot[1]
+                    estimated = (boundary[0], estimated[1], boundary[2], estimated[3])
             if estimated is not None:
                 estimated_by_id[id(text_element)] = estimated
 
             if (
-                canvas is None
+                marker_text
                 or self._has_zero_opacity(text_element, parent_by_id)
             ):
                 continue
@@ -2986,14 +5268,11 @@ class SVGQualityChecker:
                 letter_spacings,
                 include_headroom=False,
             )
+            if canvas is None:
+                continue
             if page_estimated is None:
                 unverified.append(self._text_diagnostic_label(text_element))
                 continue
-            direct_child = text_element
-            parent = parent_by_id.get(id(direct_child))
-            while parent is not None and parent is not root:
-                direct_child = parent
-                parent = parent_by_id.get(id(direct_child))
             morph_staging = (
                 parent is root
                 and _local_name(direct_child) == 'g'
@@ -3010,6 +5289,14 @@ class SVGQualityChecker:
                     subject=self._text_diagnostic_label(text_element),
                     inner=page_estimated,
                     canvas=canvas,
+                    width_diagnostic=self._text_width_diagnostic(
+                        text_element,
+                        parent_by_id,
+                        font_sizes,
+                        letter_spacings,
+                        container_width=canvas[2] - canvas[0],
+                        include_headroom=False,
+                    ),
                 )
             ):
                 page_overflow_text_ids.add(id(text_element))
@@ -3024,7 +5311,9 @@ class SVGQualityChecker:
             result['warnings'].append(
                 'Cannot verify root viewBox bounds for visible text with '
                 f'unsupported or unresolved geometry: {sample}{suffix}; use '
-                'supported explicit text positioning when page fit matters'
+                'supported explicit text positioning when page fit matters '
+                '(continuation <tspan> lines repeat the parent x; a hanging '
+                'indent needs its own <text>)'
             )
 
         root_groups = [
@@ -3054,10 +5343,92 @@ class SVGQualityChecker:
                     ),
                     outer=boundary,
                     repair=(
-                        'expand the root module bounds into available '
+                        # A Layout slot's bounds are its contract on every page.
+                        'reflow the text, or map the page to a Layout whose '
+                        'slot is larger; slot bounds stay as the prototype '
+                        'declares them'
+                        if module.get('data-pptx-placeholder') is not None
+                        else 'expand the root module bounds into available '
                         'non-overlapping space; otherwise reflow the text'
                     ),
+                    width_diagnostic=self._text_width_diagnostic(
+                        text_element,
+                        parent_by_id,
+                        font_sizes,
+                        letter_spacings,
+                        container_width=boundary[2] - boundary[0],
+                        include_headroom=True,
+                    ),
                 )
+
+        for index, (first_owner, first_text, first_polys) in enumerate(
+            collision_candidates
+        ):
+            first_unchanged = self._has_ancestor_id(
+                first_text,
+                parent_by_id,
+                unchanged_groups,
+            )
+            for second_owner, second_text, second_polys in collision_candidates[
+                index + 1:
+            ]:
+                if included_text_ids is not None and (
+                    id(first_text) not in included_text_ids
+                    and id(second_text) not in included_text_ids
+                ):
+                    continue
+                if first_unchanged and self._has_ancestor_id(
+                    second_text,
+                    parent_by_id,
+                    unchanged_groups,
+                ):
+                    continue
+                same_owner = (
+                    first_owner is second_owner
+                    and first_owner is not first_text
+                )
+                worst_overlap: Tuple[float, float] | None = None
+                for quad_a, size_a, axis_a in first_polys:
+                    for quad_b, size_b, axis_b in second_polys:
+                        depth = self._quads_overlap_depth(
+                            quad_a,
+                            axis_a,
+                            quad_b,
+                            axis_b,
+                        )
+                        if depth is None:
+                            continue
+                        ow, oh = depth
+                        threshold = (
+                            max(4.0, 0.35 * min(size_a, size_b))
+                            if same_owner
+                            else _BOUNDS_OVERFLOW_TOLERANCE
+                        )
+                        if ow <= threshold or oh <= threshold:
+                            continue
+                        if worst_overlap is None or (ow * oh) > (
+                            worst_overlap[0] * worst_overlap[1]
+                        ):
+                            worst_overlap = (ow, oh)
+                if worst_overlap is None:
+                    continue
+                ow, oh = worst_overlap
+                if same_owner:
+                    result['errors'].append(
+                        f'{self._text_diagnostic_label(first_text)} overlaps '
+                        f'{self._text_diagnostic_label(second_text)} inside '
+                        f'{_element_label(first_owner)} by '
+                        f'{ow:.1f}px x {oh:.1f}px; separate colliding text'
+                    )
+                else:
+                    result['errors'].append(
+                        f'{self._text_diagnostic_label(first_text)} in '
+                        f'{_element_label(first_owner)} overlaps '
+                        f'{self._text_diagnostic_label(second_text)} in '
+                        f'{_element_label(second_owner)} by '
+                        f'{ow:.1f}px x {oh:.1f}px; '
+                        'separate colliding text across root modules'
+                    )
 
     def _check_unmergeable_leading_text(self, root: ET.Element, result: Dict) -> None:
         """Warn when leading text cannot be normalized into one PPT text frame."""
@@ -3277,37 +5648,105 @@ class SVGQualityChecker:
         if text_el.get('x') is None:
             return '<text> has no x anchor'
 
-        for child in list(text_el):
-            if not cls._is_tspan(child):
-                return '<text> has non-tspan child'
-            if (child.tail or "").strip():
-                return '<tspan> has non-empty tail text'
+        children = list(text_el)
+        if any(not cls._is_tspan(child) for child in children):
+            return '<text> has non-tspan child'
+
+        # Mirror svg_finalize.flatten_tspan: tail text after an inline run
+        # stays on its line, but a line made of one positioned <tspan> has
+        # nowhere to keep a tail.
+        groups: list[list[ET.Element]] = [[]]
+        for child in children:
+            if cls._is_line_tspan(child):
+                groups.append([child])
+            else:
+                groups[-1].append(child)
+        for group in groups[1:]:
+            if len(group) == 1 and (group[0].tail or "").strip():
+                return (
+                    'text follows a positioned line <tspan> directly; '
+                    'nest it inside that <tspan>'
+                )
 
         return None
 
     def _check_image_references(self, root: ET.Element, svg_path: Path, result: Dict):
-        """Check image file existence and effective rendered resolution."""
+        """Check image file existence, clipped-meet stretch fidelity, and rendered resolution."""
+        import base64
+        import io
+        from urllib.parse import unquote_to_bytes
+
         svg_dir = svg_path.parent
         working_root, parent_by_id, images = self._visible_image_elements(root)
 
+        def _parse_len(raw: str | None, field: str, default: float | None = None) -> float | None:
+            if raw is None or not raw.strip():
+                return default
+            if _parse_project_geometry_length is not None:
+                try:
+                    return float(_parse_project_geometry_length(raw, field))
+                except ValueError:
+                    return None
+            try:
+                return float(raw)
+            except (ValueError, TypeError):
+                return None
+
+        def _read_image_size(
+            image_elem: ET.Element,
+            href_val: str,
+        ) -> tuple[float, float, int | None] | None:
+            if _load_project_image_source is not None and _dml_read_image_size is not None:
+                try:
+                    source = _load_project_image_source(image_elem, svg_dir)
+                except ValueError:
+                    source = None
+                if source is not None:
+                    dim_w, dim_h = _dml_read_image_size(source.img_data)
+                    if dim_w is not None and dim_h is not None and dim_w > 0 and dim_h > 0:
+                        raster_bytes = (
+                            len(source.img_data)
+                            if source.is_raster and not href_val.startswith('data:') else None
+                        )
+                        return float(dim_w), float(dim_h), raster_bytes
+            from PIL import Image as PILImage, ImageOps
+
+            if href_val.startswith('data:'):
+                header, sep, payload = href_val.partition(',')
+                if not sep:
+                    return None
+                is_b64 = any(
+                    part.strip().lower() == 'base64'
+                    for part in header.split(';')[1:]
+                )
+                raw_bytes = base64.b64decode(payload) if is_b64 else unquote_to_bytes(payload)
+                with PILImage.open(io.BytesIO(raw_bytes)) as img:
+                    actual_w, actual_h = ImageOps.exif_transpose(img).size
+                return float(actual_w), float(actual_h), None
+            if _resolve_external_image_reference is None:
+                return None
+            resolved = _resolve_external_image_reference(svg_dir, href_val)
+            if resolved is None:
+                return None
+            with PILImage.open(resolved) as img:
+                actual_w, actual_h = ImageOps.exif_transpose(img).size
+            return float(actual_w), float(actual_h), resolved.stat().st_size
+
+        warned_missing_resolver = False
         for image in images:
             href = image.get('href') or image.get(f'{{{XLINK_NS}}}href')
-            if not href or href.startswith('data:'):
+            if not href:
                 continue
-            if self.template_mode and '{{' in href and '}}' in href:
+            is_data_uri = href.startswith('data:')
+            if not is_data_uri and self.template_mode and '{{' in href and '}}' in href:
                 continue
-            if _resolve_external_image_reference is None:
-                result['warnings'].append(
-                    "Detected image references, but shared image resolver could not be imported; "
-                    "export will still validate them."
-                )
-                return
-
-            img_path = _resolve_external_image_reference(svg_dir, href)
-            if img_path is None:
-                # The shared image-source contract already reports the
-                # blocking resolution failure. This pass adds quality advice
-                # only for valid, resolved images.
+            if not is_data_uri and _resolve_external_image_reference is None:
+                if not warned_missing_resolver:
+                    result['warnings'].append(
+                        "Detected image references, but shared image resolver could not be imported; "
+                        "export will still validate them."
+                    )
+                    warned_missing_resolver = True
                 continue
 
             # Check resolution vs display size
@@ -3326,14 +5765,18 @@ class SVGQualityChecker:
             if not display_w_str or not display_h_str:
                 continue
 
-            try:
-                display_x = float(display_owner.get('x') or '0')
-                display_y = float(display_owner.get('y') or '0')
-                local_display_w = float(display_w_str)
-                local_display_h = float(display_h_str)
-            except (ValueError, TypeError):
-                continue
-            if local_display_w <= 0 or local_display_h <= 0:
+            display_x = _parse_len(display_owner.get('x'), 'x', default=0.0)
+            display_y = _parse_len(display_owner.get('y'), 'y', default=0.0)
+            local_display_w = _parse_len(display_w_str, 'width')
+            local_display_h = _parse_len(display_h_str, 'height')
+            if (
+                display_x is None
+                or display_y is None
+                or local_display_w is None
+                or local_display_h is None
+                or local_display_w <= 0
+                or local_display_h <= 0
+            ):
                 continue
             display_w = local_display_w
             display_h = local_display_h
@@ -3348,10 +5791,12 @@ class SVGQualityChecker:
             axis_scale_y = display_h / local_display_h
 
             try:
-                from PIL import Image as PILImage, ImageOps
-                with PILImage.open(img_path) as img:
-                    actual_w, actual_h = ImageOps.exif_transpose(img).size
-                source_bytes = img_path.stat().st_size
+                dims = _read_image_size(image, href)
+                if dims is None:
+                    continue
+                actual_w, actual_h, raster_bytes = dims
+                actual_w_label = int(round(actual_w))
+                actual_h_label = int(round(actual_h))
 
                 visible_w = float(actual_w)
                 visible_h = float(actual_h)
@@ -3401,25 +5846,72 @@ class SVGQualityChecker:
                     )
                     fit_label = 'meet'
 
-                if render_scale > 1.0:
+                raw_clip = (image.get('clip-path') or '').strip()
+                if not raw_clip:
+                    style_str = image.get('style') or ''
+                    for decl in style_str.split(';'):
+                        if ':' not in decl:
+                            continue
+                        prop, val = decl.split(':', 1)
+                        if prop.strip().lower() == 'clip-path':
+                            raw_clip = val.strip()
+                            break
+                if (
+                    display_owner is image
+                    and fit_label == 'meet'
+                    and raw_clip
+                    and raw_clip.lower() != 'none'
+                    and visible_h > 0
+                    and local_display_h > 0
+                ):
+                    is_plain_rect_clip = False
+                    clip_match = re.fullmatch(
+                        r"""url\(\s*['"]?#([^)'"]+)['"]?\s*\)""",
+                        raw_clip,
+                    )
+                    if clip_match is not None and _project_definition_index is not None:
+                        defs_map, _dups = _project_definition_index(working_root)
+                        clip_def = defs_map.get(clip_match.group(1))
+                        if clip_def is not None and _clip_path_is_noop_plain_rect is not None:
+                            is_plain_rect_clip = _clip_path_is_noop_plain_rect(
+                                clip_def,
+                                display_x,
+                                display_y,
+                                local_display_w,
+                                local_display_h,
+                                parent_by_id,
+                            )
+                    if not is_plain_rect_clip and _clipped_meet_error is not None:
+                        mismatch = _clipped_meet_error(
+                            image, visible_w, visible_h, local_display_w, local_display_h,
+                        )
+                        if mismatch:
+                            result['errors'].append(mismatch)
+
+                if raster_bytes is None:
+                    continue
+                if render_scale > IMAGE_UPSCALE_WARN_RATIO:
                     result['warnings'].append(
-                        f"Image {href} is {actual_w}x{actual_h} and renders at "
+                        f"Image {href} is {actual_w_label}x{actual_h_label} and renders at "
                         f"{render_scale:.2f}x scale in a "
                         f"{int(display_w)}x{int(display_h)} {fit_label} frame "
-                        "— may appear blurry"
+                        f"— about {render_scale * 1.5:.1f}x on a 1080p projector, "
+                        "visibly soft; use a larger source or a smaller frame"
                     )
                 elif (
                     render_scale < 1.0 / IMAGE_DOWNSIZE_WARN_RATIO
-                    and source_bytes >= IMAGE_DOWNSIZE_WARN_MIN_BYTES
+                    and raster_bytes >= IMAGE_DOWNSIZE_WARN_MIN_BYTES
                 ):
-                    source_mib = source_bytes / (1024 * 1024)
+                    source_mib = raster_bytes / (1024 * 1024)
                     result['warnings'].append(
-                        f"Image {href} is {actual_w}x{actual_h} and renders at "
+                        f"Image {href} is {actual_w_label}x{actual_h_label} and renders at "
                         f"{render_scale:.2f}x scale in a "
                         f"{int(display_w)}x{int(display_h)} {fit_label} frame; "
                         f"the source is {source_mib:.1f} MiB — file-size "
                         "advisory only, not an aspect-ratio warning; consider "
-                        "a smaller source asset"
+                        "a smaller source asset, or export with "
+                        "svg_to_pptx.py --image-sizing display to downsize "
+                        "at export time"
                     )
             except ImportError:
                 pass  # PIL not available, skip resolution check
@@ -3441,49 +5933,78 @@ class SVGQualityChecker:
                 "post-processing/export will still validate them."
             )
             return
-        if _icon_search_dirs_for_svg is None:
+        if _icon_dir_for_svg is None:
             result['warnings'].append(
-                "Detected data-icon placeholders, but shared icon search helper could not be imported; "
+                "Detected data-icon placeholders, but the project icon helper could not be imported; "
                 "post-processing/export will still validate them."
             )
             return
 
-        icons_dir, fallback_dir = _icon_search_dirs_for_svg(svg_path)
-        require_project_local = self._requires_project_local_icons(svg_path)
-        project_icons_dir = (
-            _project_root_for_svg_path(svg_path) / 'icons'
-            if _project_root_for_svg_path is not None
-            else None
-        )
+        icons_dir = _icon_dir_for_svg(svg_path)
+        lock = None if self.template_mode else self._get_spec_lock(svg_path)
+        locked_outline_sw: float | None = None
+        locked_outline_sw_label: str | None = None
+        if lock is not None:
+            icons_lock = lock.get('icons', {})
+            if (icons_lock.get('library') or '').strip() == 'tabler-outline':
+                raw_locked_sw = (icons_lock.get('stroke_width') or '').strip()
+                if raw_locked_sw:
+                    try:
+                        locked_outline_sw = float(raw_locked_sw)
+                        locked_outline_sw_label = raw_locked_sw
+                    except ValueError:
+                        locked_outline_sw = None
+
         seen = set()
+        missing_sw_count = 0
+        mismatched_sw_labels: list[str] = []
         for elem in placeholders:
             icon_name = (elem.get('data-icon') or '').strip()
             if not icon_name:
                 result['errors'].append("Icon placeholder has empty data-icon value")
                 continue
+
+            if (
+                locked_outline_sw is not None
+                and icon_name.startswith('tabler-outline/')
+            ):
+                inline_style = (
+                    _parse_inline_style(elem.get('style'))
+                    if _parse_inline_style is not None
+                    else {}
+                )
+                raw_instance_sw = (
+                    inline_style.get('stroke-width')
+                    or elem.get('stroke-width')
+                    or ''
+                ).strip()
+                if not raw_instance_sw:
+                    missing_sw_count += 1
+                else:
+                    try:
+                        instance_sw = float(raw_instance_sw.rstrip('px'))
+                    except ValueError:
+                        instance_sw = None
+                    if (
+                        instance_sw is not None
+                        and abs(instance_sw - locked_outline_sw) > 1e-6
+                    ):
+                        mismatched_sw_labels.append(
+                            f"{icon_name}={raw_instance_sw}"
+                        )
+
             if icon_name in seen:
                 continue
             seen.add(icon_name)
 
-            if require_project_local and project_icons_dir is not None:
-                local_path, _ = _resolve_icon_path(
-                    icon_name,
-                    project_icons_dir,
-                    None,
-                )
-                if not local_path.exists():
-                    result['errors'].append(
-                        f"Icon is not prepared in the project: {icon_name} "
-                        f"(expected under {project_icons_dir}); return to "
-                        "Strategist preparation instead of using the global fallback"
-                    )
-                    continue
-
-            icon_path, _ = _resolve_icon_path(icon_name, icons_dir, fallback_dir)
+            try:
+                icon_path, _ = _resolve_icon_path(icon_name, icons_dir)
+            except ValueError as exc:
+                result['errors'].append(str(exc))
+                continue
             if not icon_path.exists():
-                fallback_msg = f", then {fallback_dir}" if fallback_dir else ""
                 suggestion = (
-                    _suggest_icon_name(icon_name, icons_dir, fallback_dir)
+                    _suggest_icon_name(icon_name, icons_dir)
                     if _suggest_icon_name is not None else None
                 )
                 hint = (
@@ -3491,8 +6012,8 @@ class SVGQualityChecker:
                     if suggestion else ""
                 )
                 result['errors'].append(
-                    f"Icon not found: {icon_name} (searched {icons_dir}"
-                    f"{fallback_msg}){hint}"
+                    f"Project-local icon not found: {icon_name} "
+                    f"(expected under {icons_dir}){hint}"
                 )
                 continue
             try:
@@ -3508,35 +6029,39 @@ class SVGQualityChecker:
                     f'Icon {icon_name}: {error}'
                     for error in _project_mask_errors(icon_root)
                 )
+            # Instance declarations were checked on the page. Check each
+            # asset's actual expanded strokes once, including root defaults.
+            if _expand_use_data_icons is not None:
+                expanded = ET.Element('svg')
+                ET.SubElement(expanded, 'use', {'data-icon': icon_name})
+                try:
+                    _expand_use_data_icons(expanded, icons_dir)
+                except (OSError, ValueError) as exc:
+                    result['errors'].append(f'Icon {icon_name}: {exc}')
+                else:
+                    icon_result = {'errors': [], 'warnings': []}
+                    svg_contracts.check_stroke_style_values(expanded, icon_result)
+                    for key, messages in icon_result.items():
+                        result[key].extend(f'Icon {icon_name}: {message}' for message in messages)
             if hydrated:
                 result['info']['native_icon_payload_refs'] = (
                     result['info'].get('native_icon_payload_refs', 0) + hydrated
                 )
 
-    @staticmethod
-    def _requires_project_local_icons(svg_path: Path) -> bool:
-        """Return whether a generated page belongs to a versioned project."""
-        if svg_path.parent.name != 'svg_output' or _project_root_for_svg_path is None:
-            return False
-        lock_path = _project_root_for_svg_path(svg_path) / 'spec_lock.md'
-        try:
-            first_line = next(
-                (
-                    line.strip()
-                    for line in lock_path.read_text(encoding='utf-8-sig').splitlines()
-                    if line.strip()
-                ),
-                '',
+        if missing_sw_count > 0 and locked_outline_sw_label is not None:
+            result['warnings'].append(
+                f"{missing_sw_count} tabler-outline icon instance(s) omit explicit "
+                f"stroke-width (spec_lock icons.stroke_width={locked_outline_sw_label}; "
+                "omitted values default to 2 at expansion)"
             )
-        except OSError:
-            return False
-        return bool(
-            re.fullmatch(
-                r'<!--[ \t]+ppt-master-schema:[ \t]*spec-lock/v[1-9][0-9]*[ \t]+-->',
-                first_line,
-                re.IGNORECASE,
+        if mismatched_sw_labels and locked_outline_sw_label is not None:
+            shown = ', '.join(mismatched_sw_labels[:4])
+            more = len(mismatched_sw_labels) - 4
+            suffix = f" (+{more} more)" if more > 0 else ""
+            result['warnings'].append(
+                f"tabler-outline icon stroke-width differs from spec_lock "
+                f"icons.stroke_width={locked_outline_sw_label}: {shown}{suffix}"
             )
-        )
 
     def _check_unsupported_visual_elements(
         self,
@@ -3613,11 +6138,14 @@ class SVGQualityChecker:
             return
 
         issues = set()
+        geometry_context = _ConvertContext(defs={
+            elem.get('id'): elem for elem in root.iter() if elem.get('id')
+        })
         for elem in marked:
             tag = _local_name(elem)
             elem_id = elem.get('id')
             label = f'<{tag} id="{elem_id}">' if elem_id else f'<{tag}>'
-            for error in _validate_preset_geometry_metadata(elem):
+            for error in _validate_preset_geometry_metadata(elem, geometry_context):
                 issues.add(f'{label} has invalid PPTX shape metadata: {error}')
         if _validate_authored_preset_tree is None:
             if any(
@@ -3630,10 +6158,7 @@ class SVGQualityChecker:
         else:
             for error in _validate_authored_preset_tree(root):
                 issues.add(f'Invalid authored PPTX preset: {error}')
-        if (
-            _svg_preset_preview_fingerprint is None
-            or _resolve_preset_preview_hash is None
-        ):
+        if _resolve_preset_preview_hash is None:
             issues.add('Unable to import PPTX preset preview fingerprint validator')
         else:
             for elem in root.iter():
@@ -3654,8 +6179,7 @@ class SVGQualityChecker:
                     continue
                 if expected is None:
                     continue
-                actual = _svg_preset_preview_fingerprint(elem)
-                if actual != expected:
+                if not preset_preview_matches_carrier(elem):
                     elem_id = elem.get('id') or '(no id)'
                     issues.add(
                         f'<g id="{elem_id}"> has a stale PPTX preset preview; '
@@ -3770,6 +6294,19 @@ class SVGQualityChecker:
                         )
                     else:
                         _validate_dml_shape_matrix(matrix)
+                    preset = element.get('data-pptx-prst') or ''
+                    if (
+                        element.get('data-pptx-part') != 'geometry'
+                        and _is_nonuniform_scale_matrix is not None
+                        and _preset_is_aspect_sensitive is not None
+                        and _preset_is_aspect_sensitive(preset)
+                        and _is_nonuniform_scale_matrix(matrix)
+                    ):
+                        raise ValueError(
+                            f'non-uniform scale distorts aspect-sensitive '
+                            f'preset {preset!r}; pass the target --frame to '
+                            'preset_shape_svg.py instead of stretching with scale()'
+                        )
                 except ValueError as exc:
                     elem_id = element.get('id') or '(no id)'
                     issues.add(
@@ -3865,6 +6402,8 @@ class SVGQualityChecker:
         visual_index = 0
 
         for child in root:
+            if _effective_top_level is not None:
+                child = _effective_top_level(child)
             tag = _local_name(child)
             if tag in non_visual:
                 continue
@@ -3967,6 +6506,8 @@ class SVGQualityChecker:
         signatures: List[Tuple[object, ...]] = []
         visual_index = 0
         for child in root:
+            if _effective_top_level is not None:
+                child = _effective_top_level(child)
             tag = _local_name(child)
             if tag in non_visual:
                 continue
@@ -4075,6 +6616,11 @@ class SVGQualityChecker:
                     "horzBrick (others); see references/native-data-interface.md §1 "
                     "for the full authoring enum."
                 )
+            elif prst and _parse_pattern_colors is not None:
+                try:
+                    _parse_pattern_colors(pattern)
+                except ValueError as exc:
+                    result['errors'].append(str(exc))
 
     def _check_native_object_markers(self, root: ET.Element, result: Dict) -> None:
         """Validate explicit native replacement markers before PPTX export."""
@@ -4106,8 +6652,10 @@ class SVGQualityChecker:
                     'data-pptx-route-status',
                     'data-pptx-replacement-status',
                     'data-pptx-native-status',
+                    'data-pptx-native-authority',
                     'data-pptx-import-source',
                     'data-pptx-native-source',
+                    *_PSEUDO_REPLACEMENT_ATTRS,
                 )
             )
             if not has_status:
@@ -4212,6 +6760,26 @@ class SVGQualityChecker:
 
         for marker in markers:
             marker_id = marker.get('id') or '<unnamed>'
+            replacement_kind = _native_replacement_kind(marker)
+            if (
+                self.canonical_authoring
+                and replacement_kind in {'chart', 'table'}
+            ):
+                if _require_fresh_native_fallback is None:
+                    result['errors'].append(
+                        "Unable to import native fallback freshness validator; "
+                        f"cannot verify canonical marker {marker_id}"
+                    )
+                else:
+                    try:
+                        _require_fresh_native_fallback(
+                            marker,
+                            document_root=root,
+                        )
+                    except RuntimeError as exc:
+                        result['errors'].append(
+                            f"Canonical SVG-first native marker {marker_id}: {exc}"
+                        )
             ancestors = []
             parent = parent_map.get(marker)
             while parent is not None and parent is not root:
@@ -4264,21 +6832,18 @@ class SVGQualityChecker:
         result: Dict,
     ) -> None:
         """Validate the intrinsic structured Master/Layout SVG contract."""
-        if self.quick_generate:
-            forbidden_attrs = sorted({
-                attr
-                for elem in root.iter()
-                for attr in _PPTX_STRUCTURE_ATTRS
-                if elem.get(attr) is not None
-            })
-            if forbidden_attrs:
-                result['errors'].append(
-                    f"{svg_path.name}: Quick Generate uses flat export and "
-                    "forbids Master/Layout/layer/placeholder metadata; remove "
-                    + ', '.join(forbidden_attrs)
-                )
+        has_structure_metadata = any(
+            elem.get(attr) is not None
+            for elem in root.iter()
+            for attr in _PPTX_STRUCTURE_ATTRS
+        )
+        if self.quick_generate and not has_structure_metadata:
             return
-        if not self.template_mode and svg_path.parent.name == 'svg_output':
+        if (
+            not self.quick_generate
+            and not self.template_mode
+            and svg_path.parent.name == 'svg_output'
+        ):
             declared_mode = _declared_pptx_structure_mode(
                 self._resolve_project_path(svg_path)
             )
@@ -4300,11 +6865,6 @@ class SVGQualityChecker:
                 # The project-level gate emits one actionable migration error.
                 # Avoid burying it under repeated per-page structure failures.
                 return
-        has_structure_metadata = any(
-            elem.get(attr) is not None
-            for elem in root.iter()
-            for attr in _PPTX_STRUCTURE_ATTRS
-        )
         require_structure = bool(
             self.template_mode
             or svg_path.parent.name == 'svg_output'
@@ -4717,6 +7277,8 @@ class SVGQualityChecker:
             if local_name in definition_containers:
                 return
             if local_name == 'text':
+                if element.get('data-pptx-layer') in {'master', 'layout'}:
+                    return
                 counts.update(collect_text_object_sizes(element))
                 return
             for child in element:
@@ -4970,17 +7532,9 @@ class SVGQualityChecker:
                 f"undeclared font-size {shown} exceeds the sparse-display limit "
                 f"of {SPARSE_UNDECLARED_FONT_SIZE_MAX_OCCURRENCES} occurrences"
             )
-            if svg_path.parent.name == 'svg_output':
-                result['errors'].append(
-                    "spec_lock typography-size recurrence: "
-                    f"{size_issue}. Structural text must return to its declared "
-                    "role band; a genuinely recurring display treatment needs a "
-                    "justified named role in the Design Spec and spec_lock."
-                )
-            else:
-                result['warnings'].append(
-                    f"spec_lock typography-size recurrence review: {size_issue}"
-                )
+            result['warnings'].append(
+                f"spec_lock typography-size recurrence review: {size_issue}"
+            )
         inherited_parts = []
         if inherited_colors:
             inherited_parts.append(f"{len(inherited_colors)} color(s)")
@@ -5092,13 +7646,384 @@ class SVGQualityChecker:
     def _referenced_image_basenames(cls, root: ET.Element) -> set[str]:
         """Return external image basenames rendered by one parsed SVG."""
         filenames = set()
-        _working_root, _parent_by_id, images = cls._visible_image_elements(root)
-        for elem in images:
+        working_root, _parent_by_id, images = cls._visible_image_elements(root)
+        for elem in (*images, *cls._text_image_fill_images(working_root)):
             href = elem.get('href') or elem.get(f'{{{XLINK_NS}}}href')
             filename = cls._external_image_reference_basename(href or '')
             if filename:
                 filenames.add(filename)
         return filenames
+
+    @staticmethod
+    def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int] | None:
+        raw = hex_color.strip().lstrip('#')
+        if len(raw) == 3:
+            raw = ''.join(ch * 2 for ch in raw)
+        if len(raw) != 6:
+            return None
+        try:
+            return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16))
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _wcag_contrast_ratio(
+        rgb_a: Tuple[int, int, int],
+        rgb_b: Tuple[int, int, int],
+    ) -> float:
+        def _rel_lum(rgb: Tuple[int, int, int]) -> float:
+            channels = []
+            for c in rgb:
+                s = c / 255.0
+                channels.append(s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+        la = _rel_lum(rgb_a)
+        lb = _rel_lum(rgb_b)
+        lighter, darker = (la, lb) if la >= lb else (lb, la)
+        return (lighter + 0.05) / (darker + 0.05)
+
+    @classmethod
+    def _resolve_solid_rgb_and_alpha(
+        cls,
+        raw_paint: str | None,
+        channel_opacity_raw: str | None,
+        element_opacity: float,
+    ) -> Tuple[Tuple[int, int, int] | None, float]:
+        if not raw_paint:
+            return None, 0.0
+        paint = raw_paint.strip()
+        if not paint or paint.lower() in {'none', 'transparent'} or paint.lower().startswith('url('):
+            return None, 0.0
+        color_alpha = 1.0
+        rgb: Tuple[int, int, int] | None = None
+        if _parse_export_color is not None:
+            parsed_hex, parsed_alpha = _parse_export_color(paint)
+            if parsed_hex:
+                rgb = cls._hex_to_rgb(parsed_hex)
+                color_alpha = 1.0 if parsed_alpha is None else float(parsed_alpha)
+        else:
+            norm = _normalize_hex_rgb(paint)
+            if norm:
+                rgb = cls._hex_to_rgb(norm)
+        if rgb is None:
+            return None, 0.0
+        ch_alpha = 1.0
+        if channel_opacity_raw is not None:
+            try:
+                val = channel_opacity_raw.strip()
+                ch_alpha = float(val[:-1]) / 100.0 if val.endswith('%') else float(val)
+            except ValueError:
+                ch_alpha = 1.0
+        eff_alpha = max(0.0, min(1.0, color_alpha * ch_alpha * element_opacity))
+        return rgb, eff_alpha
+
+    def _check_solid_background_contrast(
+        self,
+        root: ET.Element,
+        result: Dict,
+    ) -> None:
+        """Emit advisory warnings when text or icons have low contrast over a deterministic solid background."""
+        vb_raw = (root.get('viewBox') or '').strip()
+        vb_parts = re.split(r'[\s,]+', vb_raw)
+        if len(vb_parts) != 4:
+            return
+        try:
+            vx, vy, vw, vh = (float(p) for p in vb_parts)
+        except ValueError:
+            return
+        if vw <= 0 or vh <= 0:
+            return
+
+        canvas_box = (vx, vy, vx + vw, vy + vh)
+        parent_by_id = {id(child): parent for parent in root.iter() for child in parent}
+        skip_containers = {
+            'defs', 'clipPath', 'mask', 'filter', 'pattern', 'symbol',
+            'metadata', 'title', 'desc', 'style', 'marker',
+        }
+        # Layers in paint order: (kind, bbox, rgb_or_none)
+        # kind is 'solid' for opaque solid rects, or 'unknown' for images/gradients/shapes.
+        layers: list[Tuple[str, Tuple[float, float, float, float], Tuple[int, int, int] | None]] = []
+        reported_pairs: set[Tuple[str, str, str]] = set()
+        warnings_added = 0
+
+        def _parse_translate_only(transform_str: str | None) -> Tuple[bool, float, float]:
+            if not transform_str or not transform_str.strip():
+                return True, 0.0, 0.0
+            tx, ty = 0.0, 0.0
+            rest = transform_str.strip()
+            for m in re.finditer(r'translate\(\s*([^)]+)\)', rest):
+                nums = re.split(r'[\s,]+', m.group(1).strip())
+                if len(nums) not in {1, 2}:
+                    return False, 0.0, 0.0
+                try:
+                    tx += float(nums[0])
+                    ty += float(nums[1]) if len(nums) == 2 else 0.0
+                except ValueError:
+                    return False, 0.0, 0.0
+            stripped = re.sub(r'translate\(\s*[^)]+\)', '', rest).strip()
+            if stripped:
+                return False, 0.0, 0.0
+            return True, tx, ty
+
+        def _parse_float(raw: str | None, default: float = 0.0) -> float | None:
+            if raw is None or not raw.strip():
+                return default
+            try:
+                return float(raw.strip().rstrip('px'))
+            except ValueError:
+                return None
+
+        def _bg_at_point(px: float, py: float) -> Tuple[int, int, int] | None:
+            for kind, (x1, y1, x2, y2), rgb in reversed(layers):
+                if x1 <= px <= x2 and y1 <= py <= y2:
+                    return rgb if kind == 'solid' else None
+            return None
+
+        def _blend(fg: Tuple[int, int, int], bg: Tuple[int, int, int], alpha: float) -> Tuple[int, int, int]:
+            return (
+                int(round(alpha * fg[0] + (1.0 - alpha) * bg[0])),
+                int(round(alpha * fg[1] + (1.0 - alpha) * bg[1])),
+                int(round(alpha * fg[2] + (1.0 - alpha) * bg[2])),
+            )
+
+        def _rgb_hex(rgb: Tuple[int, int, int]) -> str:
+            return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+
+        def _walk(
+            elem: ET.Element,
+            tx: float,
+            ty: float,
+            group_opacity: float,
+            in_special: bool,
+            parent_bounds: Tuple[float, float, float, float] | None,
+        ) -> None:
+            nonlocal warnings_added
+            tag = _local_name(elem)
+            if tag in skip_containers:
+                return
+            inline = (
+                _parse_inline_style(elem.get('style'))
+                if _parse_inline_style is not None
+                else {}
+            )
+            if (inline.get('display') or elem.get('display') or '').strip().lower() == 'none':
+                return
+            if (inline.get('visibility') or elem.get('visibility') or '').strip().lower() == 'hidden':
+                return
+            op_raw = inline.get('opacity') or elem.get('opacity')
+            elem_op = 1.0
+            if op_raw is not None:
+                try:
+                    elem_op = max(0.0, min(1.0, float(op_raw.strip())))
+                except ValueError:
+                    elem_op = 1.0
+            eff_op = group_opacity * elem_op
+            if eff_op <= 0.0:
+                return
+
+            ok_tf, dtx, dty = _parse_translate_only(elem.get('transform'))
+            if not ok_tf:
+                if tag in {'rect', 'image', 'svg', 'circle', 'ellipse', 'path', 'polygon', 'g'}:
+                    layers.append(('unknown', parent_bounds or canvas_box, None))
+                return
+            ntx, nty = tx + dtx, ty + dty
+
+            role = (elem.get('data-pptx-role') or '').strip().lower()
+            if role in {'watermark', 'decoration'}:
+                if tag in {'rect', 'image', 'svg', 'circle', 'ellipse', 'path', 'polygon'}:
+                    layers.append(('unknown', parent_bounds or canvas_box, None))
+                return
+
+            next_special = in_special or (
+                elem.get('data-pptx-replace-with') is not None
+                or elem.get('data-pptx-authoring') == 'preset'
+            )
+            next_bounds = parent_bounds
+            raw_bounds = (elem.get('data-pptx-bounds') or '').strip()
+            if raw_bounds:
+                parts = re.split(r'[\s,]+', raw_bounds)
+                if len(parts) == 4:
+                    try:
+                        bx, by, bw, bh = (float(p) for p in parts)
+                        next_bounds = (bx, by, bx + bw, by + bh)
+                    except ValueError:
+                        pass
+
+            if tag == 'rect':
+                rx = _parse_float(inline.get('x') or elem.get('x'), 0.0)
+                ry = _parse_float(inline.get('y') or elem.get('y'), 0.0)
+                rw = _parse_float(inline.get('width') or elem.get('width'), 0.0)
+                rh = _parse_float(inline.get('height') or elem.get('height'), 0.0)
+                if rx is not None and ry is not None and rw and rh and rw > 0 and rh > 0:
+                    box = (rx + ntx, ry + nty, rx + ntx + rw, ry + nty + rh)
+                    fill_raw = _effective_presentation_value(elem, 'fill', parent_by_id) or '#000000'
+                    fill_op_raw = _effective_presentation_value(elem, 'fill-opacity', parent_by_id)
+                    rgb, alpha = self._resolve_solid_rgb_and_alpha(fill_raw, fill_op_raw, eff_op)
+                    if fill_raw.strip().lower() in {'none', 'transparent'}:
+                        return
+                    if rgb is not None and alpha >= 0.99 and not elem.get('clip-path'):
+                        layers.append(('solid', box, rgb))
+                    else:
+                        layers.append(('unknown', box, None))
+                return
+
+            if tag in {'image', 'svg'} and elem is not root:
+                ix = _parse_float(inline.get('x') or elem.get('x'), 0.0)
+                iy = _parse_float(inline.get('y') or elem.get('y'), 0.0)
+                iw = _parse_float(inline.get('width') or elem.get('width'), 0.0)
+                ih = _parse_float(inline.get('height') or elem.get('height'), 0.0)
+                if ix is not None and iy is not None and iw and ih and iw > 0 and ih > 0:
+                    layers.append(('unknown', (ix + ntx, iy + nty, ix + ntx + iw, iy + nty + ih), None))
+                return
+
+            if tag == 'circle':
+                cx = _parse_float(inline.get('cx') or elem.get('cx'), 0.0)
+                cy = _parse_float(inline.get('cy') or elem.get('cy'), 0.0)
+                r = _parse_float(inline.get('r') or elem.get('r'), 0.0)
+                if cx is not None and cy is not None and r and r > 0:
+                    fill_raw = (_effective_presentation_value(elem, 'fill', parent_by_id) or '#000000').strip().lower()
+                    if fill_raw not in {'none', 'transparent'}:
+                        layers.append(('unknown', (cx + ntx - r, cy + nty - r, cx + ntx + r, cy + nty + r), None))
+                return
+
+            if tag == 'ellipse':
+                cx = _parse_float(inline.get('cx') or elem.get('cx'), 0.0)
+                cy = _parse_float(inline.get('cy') or elem.get('cy'), 0.0)
+                rx = _parse_float(inline.get('rx') or elem.get('rx'), 0.0)
+                ry = _parse_float(inline.get('ry') or elem.get('ry'), 0.0)
+                if cx is not None and cy is not None and rx and ry and rx > 0 and ry > 0:
+                    fill_raw = (_effective_presentation_value(elem, 'fill', parent_by_id) or '#000000').strip().lower()
+                    if fill_raw not in {'none', 'transparent'}:
+                        layers.append(('unknown', (cx + ntx - rx, cy + nty - ry, cx + ntx + rx, cy + nty + ry), None))
+                return
+
+            if tag in {'path', 'polygon'}:
+                fill_raw = (_effective_presentation_value(elem, 'fill', parent_by_id) or '#000000').strip().lower()
+                if fill_raw not in {'none', 'transparent'}:
+                    if tag == 'polygon':
+                        nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', elem.get('points') or '')]
+                        if len(nums) >= 6:
+                            xs = [nums[i] + ntx for i in range(0, len(nums) - 1, 2)]
+                            ys = [nums[i + 1] + nty for i in range(0, len(nums) - 1, 2)]
+                            layers.append(('unknown', (min(xs), min(ys), max(xs), max(ys)), None))
+                        else:
+                            layers.append(('unknown', next_bounds or canvas_box, None))
+                    else:
+                        layers.append(('unknown', next_bounds or canvas_box, None))
+                return
+
+            if tag == 'use' and elem.get('data-icon') is not None:
+                if next_special or warnings_added >= 5:
+                    return
+                if (elem.get('data-icon-style') or '').strip().lower() == 'preserve-color':
+                    return
+                ux = _parse_float(elem.get('x'), 0.0)
+                uy = _parse_float(elem.get('y'), 0.0)
+                uw = _parse_float(elem.get('width'), 24.0)
+                uh = _parse_float(elem.get('height'), 24.0)
+                if ux is None or uy is None or not uw or not uh:
+                    return
+                bg = _bg_at_point(ux + ntx + uw / 2.0, uy + nty + uh / 2.0)
+                if bg is None:
+                    return
+                fill_raw = inline.get('fill') or elem.get('fill') or _effective_presentation_value(elem, 'fill', parent_by_id)
+                fill_op_raw = inline.get('fill-opacity') or elem.get('fill-opacity')
+                fg, alpha = self._resolve_solid_rgb_and_alpha(fill_raw, fill_op_raw, eff_op)
+                if fg is None or alpha < 0.35:
+                    return
+                eff_fg = _blend(fg, bg, alpha) if alpha < 0.99 else fg
+                ratio = self._wcag_contrast_ratio(eff_fg, bg)
+                if round(ratio, 2) < 3.0:
+                    key = ('icon', _rgb_hex(eff_fg), _rgb_hex(bg))
+                    if key not in reported_pairs:
+                        reported_pairs.add(key)
+                        warnings_added += 1
+                        result['warnings'].append(
+                            f"Low contrast on solid background for icon {elem.get('data-icon')}: "
+                            f"fg {_rgb_hex(eff_fg)} on bg {_rgb_hex(bg)} ({ratio:.2f}:1 < 3.0:1)"
+                        )
+                return
+
+            if tag == 'text':
+                if next_special or warnings_added >= 5:
+                    return
+                text_content = ''.join(elem.itertext()).strip()
+                if not text_content:
+                    return
+                tx_pos = _parse_float(elem.get('x'), 0.0)
+                ty_pos = _parse_float(elem.get('y'), 0.0)
+                fs_raw = _effective_presentation_value(elem, 'font-size', parent_by_id) or '16'
+                fs = _parse_float(fs_raw, 16.0)
+                if tx_pos is None or ty_pos is None or not fs or fs <= 0:
+                    return
+                bg = _bg_at_point(tx_pos + ntx, ty_pos + nty - 0.35 * fs)
+                if bg is None:
+                    return
+                fw_raw = (_effective_presentation_value(elem, 'font-weight', parent_by_id) or 'normal').strip().lower()
+                is_bold = fw_raw == 'bold' or (fw_raw.isdigit() and int(fw_raw) >= 600)
+                min_ratio = 3.0 if (fs >= 24.0 or (is_bold and fs >= 18.66)) else 4.5
+                fill_raw = _effective_presentation_value(elem, 'fill', parent_by_id) or '#000000'
+                fill_op_raw = _effective_presentation_value(elem, 'fill-opacity', parent_by_id)
+                fg, alpha = self._resolve_solid_rgb_and_alpha(fill_raw, fill_op_raw, eff_op)
+                if fg is not None and alpha >= 0.35:
+                    eff_fg = _blend(fg, bg, alpha) if alpha < 0.99 else fg
+                    ratio = self._wcag_contrast_ratio(eff_fg, bg)
+                    if round(ratio, 2) < min_ratio:
+                        key = ('text', _rgb_hex(eff_fg), _rgb_hex(bg))
+                        if key not in reported_pairs:
+                            reported_pairs.add(key)
+                            warnings_added += 1
+                            snippet = text_content[:24] + ('…' if len(text_content) > 24 else '')
+                            result['warnings'].append(
+                                f"Low contrast on solid background for text \"{snippet}\" "
+                                f"({fs:g}px): fg {_rgb_hex(eff_fg)} on bg {_rgb_hex(bg)} "
+                                f"({ratio:.2f}:1 < {min_ratio:.1f}:1)"
+                            )
+                for child in elem.iter():
+                    if child is elem or _local_name(child) != 'tspan' or warnings_added >= 5:
+                        continue
+                    child_text = ''.join(child.itertext()).strip()
+                    if not child_text:
+                        continue
+                    child_inline = (
+                        _parse_inline_style(child.get('style'))
+                        if _parse_inline_style is not None
+                        else {}
+                    )
+                    if 'fill' not in child_inline and child.get('fill') is None:
+                        continue
+                    c_fs = _parse_float(
+                        _effective_presentation_value(child, 'font-size', parent_by_id) or str(fs),
+                        fs,
+                    ) or fs
+                    c_fw = (_effective_presentation_value(child, 'font-weight', parent_by_id) or fw_raw).strip().lower()
+                    c_bold = c_fw == 'bold' or (c_fw.isdigit() and int(c_fw) >= 600)
+                    c_min = 3.0 if (c_fs >= 24.0 or (c_bold and c_fs >= 18.66)) else 4.5
+                    c_fill = _effective_presentation_value(child, 'fill', parent_by_id)
+                    c_op = _effective_presentation_value(child, 'fill-opacity', parent_by_id)
+                    c_fg, c_alpha = self._resolve_solid_rgb_and_alpha(c_fill, c_op, eff_op)
+                    if c_fg is not None and c_alpha >= 0.35:
+                        eff_cfg = _blend(c_fg, bg, c_alpha) if c_alpha < 0.99 else c_fg
+                        c_ratio = self._wcag_contrast_ratio(eff_cfg, bg)
+                        if round(c_ratio, 2) < c_min:
+                            key = ('text', _rgb_hex(eff_cfg), _rgb_hex(bg))
+                            if key not in reported_pairs:
+                                reported_pairs.add(key)
+                                warnings_added += 1
+                                snippet = child_text[:24] + ('…' if len(child_text) > 24 else '')
+                                result['warnings'].append(
+                                    f"Low contrast on solid background for text \"{snippet}\" "
+                                    f"({c_fs:g}px): fg {_rgb_hex(eff_cfg)} on bg {_rgb_hex(bg)} "
+                                    f"({c_ratio:.2f}:1 < {c_min:.1f}:1)"
+                                )
+                return
+
+            for child in elem:
+                _walk(child, ntx, nty, eff_op, next_special, next_bounds)
+
+        for child in root:
+            _walk(child, 0.0, 0.0, 1.0, False, None)
 
     def _check_sourced_image_attribution(
         self,
@@ -5141,19 +8066,27 @@ class SVGQualityChecker:
                 continue
 
             license_name = str(item.get('license_name') or '').upper()
-            license_token = 'CC BY-SA' if 'BY-SA' in license_name else 'CC BY'
+            # Only a Creative Commons licence has a token the credit must
+            # repeat; a publisher's own source-credit terms bind the credit to
+            # the author/source name alone.
+            if 'CC' in license_name or 'CREATIVE COMMONS' in license_name:
+                license_token = 'CC BY-SA' if 'BY-SA' in license_name else 'CC BY'
+            else:
+                license_token = None
             author = str(item.get('author') or '').strip()
             has_credit = bool(author) and any(
                 author.casefold() in block.casefold()
-                and license_token in block.upper()
+                and (license_token is None or license_token in block.upper())
                 for block in credit_blocks
             )
             if not has_credit:
+                expected = f"{author or 'unknown author'}"
+                if license_token:
+                    expected += f"; {license_token}"
                 result['errors'].append(
                     f"Missing image-specific inline attribution for sourced "
-                    f"image {filename} ({author or 'unknown author'}; "
-                    f"{license_token}). Add compact author + license credit per "
-                    f"references/image-searcher.md §7."
+                    f"image {filename} ({expected}). Add compact author + "
+                    f"license credit per references/image-searcher.md §7."
                 )
 
     @classmethod
@@ -5313,6 +8246,7 @@ class SVGQualityChecker:
         """
         dir_path = Path(directory)
         self._has_incomplete_page_roster = False
+        self._structured_native_slots: list[str] = []
         self._undeclared_size_occurrences = Counter()
         self._undeclared_size_counts_ready = False
 
@@ -5532,7 +8466,8 @@ class SVGQualityChecker:
                     directory_expected_label = f"first SVG {svg_file.name}"
                     break
 
-        print(f"\n[SCAN] Checking {len(svg_files)} SVG file(s)...\n")
+        if self.scan_banner:
+            print(f"\n[SCAN] Checking {len(svg_files)} SVG file(s)...\n")
 
         for svg_file in svg_files:
             self._active_prototype_path = self._prototype_by_output.get(
@@ -5571,10 +8506,47 @@ class SVGQualityChecker:
             and validate_communication_trace is not None
         ):
             project_path = self._resolve_project_path(dir_path)
-            self._communication_trace_issues.extend(
-                ('error', message)
-                for message in validate_communication_trace(project_path)
-            )
+            if project_path not in self._communication_traced_projects:
+                self._communication_traced_projects.add(project_path)
+                self._communication_trace_issues.extend(
+                    ('error', message)
+                    for message in validate_communication_trace(project_path)
+                )
+                if not self.partial_roster and validate_outline_roster is not None:
+                    self._communication_trace_issues.extend(
+                        ('error', message)
+                        for message in validate_outline_roster(project_path)
+                    )
+                if not self.partial_roster and validate_outline_hyperlinks is not None:
+                    self._communication_trace_issues.extend(
+                        ('error', message)
+                        for message in validate_outline_hyperlinks(project_path)
+                    )
+                if (
+                    not self.partial_roster
+                    and _reconcile_design_spec_native_ready is not None
+                ):
+                    spec_path = project_path / 'design_spec.md'
+                    if spec_path.is_file():
+                        try:
+                            spec_text = spec_path.read_text(encoding='utf-8')
+                        except OSError:
+                            spec_text = ''
+                        self._communication_trace_issues.extend(
+                            ('error', message)
+                            for message in _reconcile_design_spec_native_ready(
+                                spec_text,
+                                svg_files,
+                                require_declared_slides=True,
+                            )
+                        )
+                        if _design_spec_missing_native_ready_warnings is not None:
+                            self._communication_trace_issues.extend(
+                                ('warning', message)
+                                for message in _design_spec_missing_native_ready_warnings(
+                                    spec_text,
+                                )
+                            )
         return self.results
 
     def _check_pptx_structure_contract(
@@ -5584,6 +8556,35 @@ class SVGQualityChecker:
     ) -> None:
         """Validate the all-page structured lock and reusable contracts."""
         if self.quick_generate:
+            if (
+                _parse_optional_layout_slides is None
+                or _TemplateStructureError is None
+            ):
+                self._pptx_structure_issues.append((
+                    'error',
+                    'Quick PPTX structure inference is unavailable because '
+                    'the template_structure module could not be imported.',
+                ))
+                return
+            try:
+                specs = _parse_optional_layout_slides(svg_files)
+            except _TemplateStructureError as exc:
+                self._pptx_structure_issues.append(('error', str(exc)))
+                return
+            if specs is None:
+                return
+            self._structured_native_slots = sorted({
+                str(item.placeholder) for spec in specs for item in spec.placeholders
+                if item.placeholder in {'chart', 'table'}
+            })
+            self._pptx_structure_issues.extend(
+                ('error', message)
+                for message in self._shared_fixed_layer_errors(specs)
+            )
+            self._pptx_structure_issues.extend(
+                ('warning', message)
+                for message in self._duplicate_layout_key_warnings(specs)
+            )
             return
         project_path = self._resolve_project_path(target_path)
         standard_project = bool(
@@ -5595,6 +8596,16 @@ class SVGQualityChecker:
             if standard_project
             else None
         )
+        implicit_flat = bool(standard_project) and not declared_mode
+        if implicit_flat:
+            self._pptx_structure_issues.append((
+                'warning',
+                'spec_lock.md declares no pptx_structure.mode; the project is '
+                'treated as mode: flat, matching the exporter default. Declare '
+                'mode: flat explicitly, or mode: structured for a deck/layout '
+                'template.',
+            ))
+            declared_mode = 'flat'
         if standard_project and declared_mode in {'flat', 'structured'}:
             self._pptx_structure_issues.extend(
                 ('error', message)
@@ -5615,6 +8626,8 @@ class SVGQualityChecker:
                 structure_lock = _load_pptx_structure_lock(project_path)
             except _TemplateStructureError as exc:
                 self._pptx_structure_issues.append(('error', str(exc)))
+                return
+            if structure_lock is None and implicit_flat:
                 return
             if structure_lock is None or structure_lock.mode != 'flat':
                 self._pptx_structure_issues.append((
@@ -5671,18 +8684,14 @@ class SVGQualityChecker:
             return
 
         if standard_project and declared_mode != 'structured':
-            label = repr(declared_mode) if declared_mode else (
-                'missing (legacy implicit baseline)'
-            )
             self._pptx_structure_issues.append((
                 'error',
-                'release SVG projects require an explicit spec_lock.md '
-                'pptx_structure.mode: flat (free design / brand-only) or '
-                f'structured (deck/layout template); found {label}. New '
-                'free-design projects use mode: flat; create a new template '
-                'workspace through skills/ppt-master/workflows/create-template.md, '
-                'then generate new structured SVG pages before export. Existing '
-                'PPTX/SVG files are not upgraded in place.',
+                'release SVG projects require spec_lock.md pptx_structure.mode: '
+                'flat (free design / brand-only) or structured (deck/layout '
+                f'template); found {declared_mode!r}. Create a template '
+                'workspace through skills/ppt-master/workflows/create-template.md '
+                'before generating structured SVG pages. Existing PPTX/SVG files '
+                'are not upgraded in place.',
             ))
             return
 
@@ -5720,6 +8729,24 @@ class SVGQualityChecker:
             self._pptx_structure_issues.append(('error', str(exc)))
             return
 
+        dependency_specs = list(specs)
+        try:
+            # Use the exporter's registered dependencies, including explicitly
+            # retained prototypes which have no public page in this deck.
+            definition_files = _structured_layout_definition_files(specs, structure_lock)
+            dependency_specs.extend(
+                _parse_template_structure_slide(path, len(specs) + index)
+                for index, path in enumerate(definition_files, start=1)
+            )
+        except _TemplateStructureError as exc:
+            if complete_roster:
+                self._pptx_structure_issues.append(('error', str(exc)))
+        self._structured_native_slots = sorted({
+            str(item.placeholder)
+            for spec in dependency_specs
+            for item in spec.placeholders
+            if item.placeholder in {'chart', 'table'}
+        })
         if complete_roster:
             actual_slides = {spec.slide_num for spec in specs}
             expected_slides = {
@@ -6054,6 +9081,47 @@ class SVGQualityChecker:
                     f"images/{filename} does not exist.",
                 ))
 
+        # ``Type: Source`` marks a web/user/ai original that only feeds
+        # prepared derivatives; like a sheet it never enters the lock or a page.
+        derived_parents = set()
+        for row in rows:
+            match = re.search(
+                r'derived\s+from\s+`?([^;|`]+?)`?\s*(?:;|$)',
+                row.get('Reference', ''),
+                re.IGNORECASE,
+            )
+            if match:
+                derived_parents.add(Path(match.group(1).strip()).name)
+        for row in rows:
+            if self._row_type(row).lower() != 'source':
+                continue
+            filename = self._row_filename(row)
+            if not filename:
+                continue
+            if filename in lock_images:
+                self._illustration_issues.append((
+                    'error',
+                    'source_in_lock',
+                    f"{filename} is a Source row (unplaced derivation parent) "
+                    "but is listed in spec_lock.md images; lock only its "
+                    "placed derivatives.",
+                ))
+            if filename in all_svg_references:
+                self._illustration_issues.append((
+                    'error',
+                    'source_referenced',
+                    f"{filename} is a Source row but is referenced by an SVG; "
+                    "give the row a placed Type or place a derivative instead.",
+                ))
+            if filename not in derived_parents:
+                self._illustration_issues.append((
+                    'error',
+                    'source_without_derivative',
+                    f"{filename} is a Source row but no row is `Derived from "
+                    f"{filename}`; a Source row exists only to feed prepared "
+                    "derivatives.",
+                ))
+
         if current_contract:
             self._check_planned_image_closure(
                 rows,
@@ -6172,6 +9240,11 @@ class SVGQualityChecker:
 
     @staticmethod
     def _row_layout(row: Dict[str, str]) -> str:
+        # ``Image pattern`` is the current §VIII column; ``Layout pattern`` is
+        # the pre-rename spelling still present in older Design Specs.
+        value = row.get('Image pattern', '').strip()
+        if value:
+            return value
         return row.get('Layout pattern', '').strip()
 
     @staticmethod
@@ -6264,7 +9337,12 @@ class SVGQualityChecker:
         inline_counts: Dict[Path, int] = {}
         placements: Dict[
             str,
-            List[Tuple[Path, str, Tuple[str, ...]]],
+            List[Tuple[
+                Path,
+                str,
+                Tuple[str, ...],
+                Tuple[float, float, float, float] | None,
+            ]],
         ] = defaultdict(list)
         for svg_path in discover_slide_svgs(svg_dir):
             try:
@@ -6290,7 +9368,9 @@ class SVGQualityChecker:
                 placements[filename].append((
                     svg_path,
                     element.get('preserveAspectRatio') or '',
-                    cls._image_crop_mechanisms(
+                    cls._image_crop_mechanisms(element, working_root, parent_by_id)
+                    or cls._incomplete_meet_reasons(element, working_root, parent_by_id, svg_dir),
+                    cls._image_frame_geometry(
                         element,
                         working_root,
                         parent_by_id,
@@ -6303,10 +9383,205 @@ class SVGQualityChecker:
                     )
                     if resolved is not None:
                         references[filename].add(resolved.resolve())
+            # A text picture fill keeps its <image> inside <defs><pattern
+            # data-pptx-text-image-fill>; the glyphs that reference the
+            # pattern render that file, so it counts as a placement.
+            for element in cls._text_image_fill_images(working_root):
+                href = (
+                    element.get('href')
+                    or element.get(f'{{{XLINK_NS}}}href')
+                    or ''
+                )
+                if href.lstrip().lower().startswith('data:'):
+                    inline_count += 1
+                    continue
+                filename = cls._external_image_reference_basename(href)
+                if not filename:
+                    continue
+                references.setdefault(filename, set())
+                placements[filename].append((
+                    svg_path,
+                    element.get('preserveAspectRatio') or '',
+                    ('text picture fill',),
+                    None,
+                ))
+                if _resolve_external_image_reference is not None:
+                    resolved = _resolve_external_image_reference(
+                        svg_path.parent,
+                        href,
+                    )
+                    if resolved is not None:
+                        references[filename].add(resolved.resolve())
             out[svg_path] = dict(references)
             if inline_count:
                 inline_counts[svg_path] = inline_count
         return out, inline_counts, dict(placements)
+
+    @classmethod
+    def _text_image_fill_images(cls, root: ET.Element) -> List[ET.Element]:
+        """Return <image> children of text picture-fill patterns in use."""
+        patterns = {
+            pattern.get('id'): pattern
+            for pattern in root.iter(f'{{{SVG_NS}}}pattern')
+            if pattern.get('data-pptx-text-image-fill') and pattern.get('id')
+        }
+        if not patterns:
+            return []
+        used: set[str] = set()
+        for element in root.iter():
+            if _local_name(element) not in {'text', 'tspan'}:
+                continue
+            style_values = (
+                _parse_inline_style(element.get('style'))
+                if _parse_inline_style is not None
+                else {}
+            )
+            fill = style_values.get('fill') or element.get('fill') or ''
+            match = re.match(r'\s*url\(\s*[\'"]?#([^)\'"\s]+)', fill)
+            if match and match.group(1) in patterns:
+                used.add(match.group(1))
+        return [
+            image
+            for pattern_id in used
+            for image in patterns[pattern_id].iter(f'{{{SVG_NS}}}image')
+        ]
+
+    @staticmethod
+    def _image_frame_geometry(
+        image: ET.Element,
+        root: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+    ) -> Tuple[float, float, float, float] | None:
+        """Return (frame width, frame height, source fraction w, h) of one instance.
+
+        Inside the nested-``<svg>`` crop transport the frame is the wrapper and
+        the ``viewBox`` selects a unit-coordinate fraction of the source; a
+        plain ``<image>`` shows the whole source in its own box.
+        """
+        def _number(raw: str | None) -> float | None:
+            if raw is None:
+                return None
+            try:
+                value = float(raw.strip().removesuffix('px'))
+            except (TypeError, ValueError):
+                return None
+            return value if math.isfinite(value) and value > 0 else None
+
+        parent = parent_by_id.get(id(image))
+        if (
+            parent is not None
+            and parent is not root
+            and _local_name(parent) == 'svg'
+            and parent.get('viewBox')
+        ):
+            parts = [
+                part for part in re.split(r'[\s,]+', parent.get('viewBox', '').strip())
+                if part
+            ]
+            if len(parts) != 4:
+                return None
+            width = _number(parent.get('width'))
+            height = _number(parent.get('height'))
+            fraction_width = _number(parts[2])
+            fraction_height = _number(parts[3])
+            if None in (width, height, fraction_width, fraction_height):
+                return None
+            return (width, height, fraction_width, fraction_height)
+        width = _number(image.get('width'))
+        height = _number(image.get('height'))
+        if width is None or height is None:
+            return None
+        return (width, height, 1.0, 1.0)
+
+    def _measure_image_pixels(
+        self,
+        paths: set[Path] | None,
+    ) -> Tuple[int, int] | None:
+        """Return the EXIF-oriented pixel size of the first readable file."""
+        for path in sorted(paths or ()):
+            cached = self._image_pixel_sizes.get(path)
+            if cached is not None:
+                return cached
+            try:
+                from PIL import Image, ImageOps  # type: ignore
+                with Image.open(path) as image:
+                    oriented = ImageOps.exif_transpose(image)
+                    size = (int(oriented.width), int(oriented.height))
+            except Exception:  # noqa: BLE001 - unreadable files are reported elsewhere
+                continue
+            if size[0] > 0 and size[1] > 0:
+                self._image_pixel_sizes[path] = size
+                return size
+        return None
+
+    @staticmethod
+    def _stretch_deviation(
+        geometry: Tuple[float, float, float, float] | None,
+        source_size: Tuple[int, int] | None,
+    ) -> float | None:
+        """Return how far a ``none`` placement departs from the source aspect."""
+        if geometry is None or source_size is None:
+            return None
+        frame_width, frame_height, fraction_width, fraction_height = geometry
+        expected = (fraction_width * source_size[0]) / (fraction_height * source_size[1])
+        if expected <= 0:
+            return None
+        return abs((frame_width / frame_height) / expected - 1.0)
+
+    @classmethod
+    def _incomplete_meet_reasons(
+        cls,
+        image: ET.Element,
+        root: ET.Element,
+        parent_by_id: Dict[int, ET.Element],
+        svg_dir: Path,
+    ) -> Tuple[str, ...]:
+        """Require the fitted source, including every transformed corner, on the page."""
+        if _parse_project_image_aspect_ratio is None or _resolve_image_meet_fit is None:
+            return ('unresolved image fit',)
+        try:
+            align, mode = _parse_project_image_aspect_ratio(image.get('preserveAspectRatio'))
+            if align == 'none' or mode != 'meet':
+                return ()
+            x, y, w, h = (
+                _parse_project_geometry_length(image.get(key, '0'), key)
+                for key in ('x', 'y', 'width', 'height')
+            )
+        except ValueError:
+            return ('invalid image geometry',)
+        canvas = _parse_viewbox_values(root.get('viewBox', ''))
+        matrix = cls._accumulated_transform_matrix(image, parent_by_id)
+        if matrix is None or canvas is None or w <= 0 or h <= 0:
+            return ('unresolved image geometry',)
+        a, b, c, d, _, _ = matrix
+        sx, sy = math.hypot(a, b), math.hypot(c, d)
+        if not sx or not sy or not math.isclose(sx, sy) or abs(a * c + b * d) > 1e-9 * sx * sy:
+            return ('non-uniform or degenerate transform',)
+
+        def contained(bounds: Tuple[float, float, float, float]) -> bool:
+            left, top, width, height = canvas
+            rect = cls._transformed_rect_bounds(image, bounds, parent_by_id)
+            if rect is None:
+                return False
+            # Compare at the same coordinate precision as DrawingML.
+            x0, y0, x1, y1 = rect
+            return (
+                all(math.isfinite(value) for value in rect)
+                and _px_to_emu(x0 - left) >= 0 and _px_to_emu(y0 - top) >= 0
+                and _px_to_emu(x1 - left - width) <= 0 and _px_to_emu(y1 - top - height) <= 0
+            )
+
+        if contained((x, y, w, h)):
+            return ()
+        # A letterboxed frame can extend off-slide while every pixel stays visible.
+        try:
+            source = _load_project_image_source(image, svg_dir)
+            fit = _resolve_image_meet_fit(image, source.img_data, w, h)
+        except (OSError, ValueError):
+            fit = None
+        if fit and contained((x + fit[0], y + fit[1], fit[2], fit[3])):
+            return ()
+        return ('image content outside the slide',)
 
     @staticmethod
     def _image_crop_mechanisms(
@@ -6409,7 +9684,6 @@ class SVGQualityChecker:
             filename = self._row_filename(row)
             acquire = self._row_acquire(row)
             status = self._row_status(row)
-            layout = self._row_layout(row)
             crop = self._row_crop(row)
             filename_is_bare = bool(filename) and (
                 filename not in {'.', '..'}
@@ -6439,14 +9713,6 @@ class SVGQualityChecker:
             else:
                 seen_filenames.add(filename)
 
-            if current_image_contract and not layout:
-                self._illustration_issues.append((
-                    'error',
-                    'planned_image_missing_pattern',
-                    f"{filename or '(missing filename)'} has an empty Design "
-                    "Spec §VIII Layout pattern; preserve one non-empty "
-                    "Strategist recommendation without locking SVG geometry.",
-                ))
             if current_image_contract and crop not in {'adaptive', 'no-crop'}:
                 self._illustration_issues.append((
                     'error',
@@ -6501,7 +9767,7 @@ class SVGQualityChecker:
 
         placed_rows = [
             row for row in rows
-            if self._row_type(row).lower() != 'illustration sheet'
+            if self._row_type(row).lower() not in {'illustration sheet', 'source'}
             and self._row_acquire(row)
             in {'ai', 'web', 'user', 'formula', 'placeholder', 'slice'}
         ]
@@ -6534,7 +9800,7 @@ class SVGQualityChecker:
                     'planned_image_legacy_lock_projection',
                     f"{filename} uses the current Design Spec image contract "
                     "but its spec_lock.md row does not provide complete "
-                    "source=..., pattern=..., and crop=... metadata.",
+                    "source=... and crop=... metadata.",
                 ))
 
         for filename in sorted(referenced - set(rows_by_filename)):
@@ -6592,8 +9858,9 @@ class SVGQualityChecker:
                         f"does not match Design Spec §VIII Crop Policy "
                         f"{crop_policy!r}.",
                     ))
-                if not self._layout_projection_matches(
-                    entry.get('pattern', ''),
+                locked_pattern = entry.get('pattern', '')
+                if locked_pattern and not self._layout_projection_matches(
+                    locked_pattern,
                     layout_pattern,
                 ):
                     self._illustration_issues.append((
@@ -6601,7 +9868,7 @@ class SVGQualityChecker:
                         'locked_image_pattern_mismatch',
                         f"{filename} spec_lock pattern="
                         f"{entry.get('pattern')!r} does not preserve the "
-                        "Design Spec §VIII Layout pattern recommendation "
+                        "Design Spec §VIII Image pattern recommendation "
                         f"{layout_pattern!r}. This Design Spec-to-spec_lock "
                         "projection check compares ordered catalog ids when "
                         "present, otherwise normalized text; it does not "
@@ -6719,20 +9986,27 @@ class SVGQualityChecker:
             if effective_no_crop:
                 placements_by_svg: Dict[
                     Path,
-                    List[Tuple[str, Tuple[str, ...]]],
+                    List[Tuple[
+                        str,
+                        Tuple[str, ...],
+                        Tuple[float, float, float, float] | None,
+                    ]],
                 ] = defaultdict(list)
-                for svg_path, raw_aspect, mechanisms in image_placements.get(
-                    filename,
-                    [],
+                for svg_path, raw_aspect, mechanisms, geometry in (
+                    image_placements.get(filename, [])
                 ):
                     placements_by_svg[svg_path].append((
                         raw_aspect,
                         mechanisms,
+                        geometry,
                     ))
+                source_size = self._measure_image_pixels(
+                    referenced_paths.get(filename),
+                )
 
                 for svg_path, placements in placements_by_svg.items():
                     parsed_placements = []
-                    for raw_aspect, mechanisms in placements:
+                    for raw_aspect, mechanisms, geometry in placements:
                         try:
                             align, mode = (
                                 _parse_project_image_aspect_ratio(raw_aspect or None)
@@ -6747,33 +10021,55 @@ class SVGQualityChecker:
                             mechanisms,
                             align,
                             mode,
+                            geometry,
                         ))
 
                     has_complete_placement = any(
                         align != 'none'
                         and mode == 'meet'
                         and not mechanisms
-                        for _raw_aspect, mechanisms, align, mode
+                        for _raw_aspect, mechanisms, align, mode, _geometry
                         in parsed_placements
                     )
 
-                    for raw_aspect, _mechanisms, align, _mode in parsed_placements:
+                    for raw_aspect, _mechanisms, align, _mode, geometry in (
+                        parsed_placements
+                    ):
                         if align != 'none':
                             continue
+                        # ``none`` is the mandated form inside the nested crop
+                        # transport and is harmless on a frame that keeps the
+                        # source aspect; only measured distortion is a stretch.
+                        deviation = self._stretch_deviation(geometry, source_size)
+                        if deviation is not None and deviation <= 0.02:
+                            continue
                         actual = raw_aspect or '(implicit xMidYMid meet)'
+                        if deviation is None:
+                            detail = (
+                                "its frame cannot be checked against the source "
+                                "pixel aspect"
+                            )
+                        else:
+                            detail = (
+                                f"its frame distorts the source aspect by "
+                                f"{deviation * 100:.1f}%"
+                            )
                         self._illustration_issues.append((
                             'error',
                             'no_crop_image_fit_mismatch',
                             f"{svg_path.name}: {filename} is no-crop but its "
                             f"rendered placement uses "
-                            f"preserveAspectRatio={actual!r}; stretching is not "
-                            "a detail crop and remains forbidden.",
+                            f"preserveAspectRatio={actual!r} and {detail}; "
+                            "stretching is not a detail crop and remains "
+                            "forbidden.",
                         ))
 
                     if has_complete_placement:
                         continue
 
-                    for raw_aspect, mechanisms, align, mode in parsed_placements:
+                    for raw_aspect, mechanisms, align, mode, _geometry in (
+                        parsed_placements
+                    ):
                         if align != 'none' and mode != 'meet':
                             actual = raw_aspect or '(implicit xMidYMid meet)'
                             self._illustration_issues.append((
@@ -6967,8 +10263,8 @@ class SVGQualityChecker:
                 "workspaces must be re-created through create-template",
             ))
         if check_structure:
-            native_contract_path = dir_path / 'native_structure.json'
-            source_template_path = dir_path / 'source_template.pptx'
+            native_contract_path = dir_path / NATIVE_STRUCTURE_PATH
+            source_template_path = dir_path / SOURCE_PPTX_PATH
             legacy_structure_detected = False
             for svg_file in svg_files:
                 try:
@@ -7039,8 +10335,9 @@ class SVGQualityChecker:
                 self._template_issues.append((
                     'error',
                     'legacy_native_structure_pair',
-                    "legacy native_structure.json/source_template.pptx template "
-                    "contracts must be replaced through "
+                    "source-analysis native_structure/source.pptx contracts "
+                    "must not be packaged as reusable template inputs; rebuild "
+                    "through "
                     "skills/ppt-master/workflows/create-template.md",
                 ))
 
@@ -7065,6 +10362,7 @@ class SVGQualityChecker:
         custom_contract = self._extract_frontmatter_placeholders(spec_text) if spec_text else {}
 
         on_disk = {p.stem for p in svg_files}
+        self._template_roster_pages = len(spec_pages)
 
         if spec_pages:
             spec_set = set(spec_pages)
@@ -7309,6 +10607,22 @@ class SVGQualityChecker:
             info_items = []
             if 'viewbox' in result['info']:
                 info_items.append(f"viewBox: {result['info']['viewbox']}")
+            calibration = result['info'].get(
+                'roundtrip_text_calibration'
+            )
+            if isinstance(calibration, dict):
+                factor = calibration.get('factor')
+                measured = calibration.get('measured_unchanged')
+                positive = calibration.get('positive_unchanged')
+                if (
+                    isinstance(factor, (int, float))
+                    and isinstance(measured, int)
+                    and isinstance(positive, int)
+                ):
+                    info_items.append(
+                        f'text calibration: {factor:.1%} '
+                        f'({positive}/{measured} unchanged source texts)'
+                    )
             if info_items:
                 print(f"   {' | '.join(info_items)}")
 
@@ -7336,10 +10650,22 @@ class SVGQualityChecker:
         print(f"\nTotal files: {self.summary['total']}")
         print(
             f"  [OK] Fully passed: {self.summary['passed']} ({self._percentage(self.summary['passed'])}%)")
+        file_warnings = self.summary.get('file_warnings', self.summary['warnings'])
+        project_warnings = self.summary.get('project_warnings', 0)
+        file_errors = self.summary.get('file_errors', self.summary['errors'])
+        project_errors = self.summary.get('project_errors', 0)
+        warn_suffix = (
+            f" | Project-level warnings: {project_warnings}"
+            if project_warnings else ""
+        )
+        err_suffix = (
+            f" | Project-level errors: {project_errors}"
+            if project_errors else ""
+        )
         print(
-            f"  [WARN] With warnings: {self.summary['warnings']} ({self._percentage(self.summary['warnings'])}%)")
+            f"  [WARN] Files with warnings: {file_warnings} ({self._percentage(file_warnings)}%){warn_suffix}")
         print(
-            f"  [ERROR] With errors: {self.summary['errors']} ({self._percentage(self.summary['errors'])}%)")
+            f"  [ERROR] Files with errors: {file_errors} ({self._percentage(file_errors)}%){err_suffix}")
 
         self._print_provenance_category_summary()
         self._print_carrier_receipt_summary()
@@ -7381,7 +10707,7 @@ class SVGQualityChecker:
                 "remain non-blocking"
             )
             print(f"  4. foreignObject: Use <text> + <tspan> for manual line breaks")
-            print(f"  5. Font issues: use PPT-safe exported typefaces (e.g. Microsoft YaHei / Arial / Consolas)")
+            print(f"  5. Font issues: use PPT-safe exported typefaces (e.g. Arial / Consolas, with the CJK face of the deck language)")
 
     def _carrier_receipt_summary(self) -> Dict:
         """Aggregate factual per-page carrier receipts for compact review."""
@@ -7398,6 +10724,10 @@ class SVGQualityChecker:
             'preset_shapes': 0,
             'page_frame_elements': 0,
             'marker_uses': 0,
+            'inline_emphasis_runs': 0,
+            'gradient_uses': 0,
+            'filter_uses': 0,
+            'text_effects': 0,
         })
         pages_with = Counter({
             'images': 0,
@@ -7406,6 +10736,10 @@ class SVGQualityChecker:
             'charts': 0,
             'tables': 0,
             'formulas': 0,
+            'inline_emphasis_runs': 0,
+            'gradient_uses': 0,
+            'filter_uses': 0,
+            'text_effects': 0,
         })
         geometry_counts: Counter[str] = Counter()
         preset_names: Counter[str] = Counter()
@@ -7416,6 +10750,7 @@ class SVGQualityChecker:
             images = receipt['images']
             geometry = receipt['geometry']
             native = receipt['native_objects']
+            effects = receipt.get('effects', {})
             totals['text_elements'] += receipt['text_elements']
             totals['image_placements'] += images['placements']
             totals['icons'] += receipt['icons']
@@ -7439,6 +10774,16 @@ class SVGQualityChecker:
                 pages_with['tables'] += 1
             if native.get('formula_block') or native.get('formula_inline'):
                 pages_with['formulas'] += 1
+            for name in (
+                'inline_emphasis_runs',
+                'gradient_uses',
+                'filter_uses',
+                'text_effects',
+            ):
+                count = effects.get(name, 0)
+                totals[name] += count
+                if count > 0:
+                    pages_with[name] += 1
 
         totals['svg_geometry_elements'] = sum(geometry_counts.values())
         frame_share_range = (
@@ -7451,11 +10796,37 @@ class SVGQualityChecker:
             'pages': len(receipts),
             'totals': dict(totals),
             'pages_with': dict(pages_with),
+            'relationship_pages': self._relationship_page_count(),
             'geometry_elements': dict(sorted(geometry_counts.items())),
             'preset_names': dict(sorted(preset_names.items())),
             'native_objects': dict(sorted(native_objects.items())),
             'image_page_max_frame_share_range': frame_share_range,
         }
+
+    def _relationship_page_count(self) -> int | None:
+        """Count design_spec §IX pages whose Relationships line names a carried relation.
+
+        The executor's receipt review compares pages carrying a preset or
+        connector against pages whose ``Relationships`` line names ``order``,
+        ``link``, ``parent``, or ``membership``; this reads that count from the
+        project's ``design_spec.md`` so the comparison is on the receipt. None
+        when no exact ``design_spec.md`` is present (Quick, templates).
+        """
+        paths = [
+            Path(result['path'])
+            for result in self.results
+            if result.get('path') and result.get('info', {}).get('carrier_receipt')
+        ]
+        if not paths:
+            return None
+        spec_path = self._resolve_project_path(paths[0]) / 'design_spec.md'
+        if not spec_path.is_file():
+            return None
+        try:
+            text = spec_path.read_text(encoding='utf-8')
+        except OSError:
+            return None
+        return count_carried_relationship_pages(text)
 
     def _print_carrier_receipt_summary(self) -> None:
         """Print a compact actual-use receipt without a score or threshold."""
@@ -7477,6 +10848,17 @@ class SVGQualityChecker:
             f"page-frame elements {totals['page_frame_elements']} | "
             f"marker uses {totals['marker_uses']}"
         )
+        pages_with = receipt['pages_with']
+        print(
+            f"  Effects: inline emphasis {totals['inline_emphasis_runs']} "
+            f"(pages {pages_with['inline_emphasis_runs']}) | "
+            f"gradients {totals['gradient_uses']} "
+            f"(pages {pages_with['gradient_uses']}) | "
+            f"filters {totals['filter_uses']} "
+            f"(pages {pages_with['filter_uses']}) | "
+            f"text effects {totals['text_effects']} "
+            f"(pages {pages_with['text_effects']})"
+        )
         print(
             f"  Native objects: charts {native.get('chart', 0)} | "
             f"tables {native.get('table', 0)} | formulas "
@@ -7489,6 +10871,16 @@ class SVGQualityChecker:
             else '(none)'
         )
         print(f"  Presets: {preset_text}")
+        relationship_pages = receipt.get('relationship_pages')
+        preset_pages = pages_with['presets']
+        if relationship_pages is None:
+            print(f"  Pages carrying a preset or connector: {preset_pages}")
+        else:
+            print(
+                f"  Relationship pages: {relationship_pages} "
+                "(§IX names order / link / parent / membership) | "
+                f"pages carrying a preset or connector: {preset_pages}"
+            )
         image_range = receipt['image_page_max_frame_share_range']
         if image_range:
             print(
@@ -7499,6 +10891,10 @@ class SVGQualityChecker:
     def _print_provenance_category_summary(self):
         """Print compact JSON-equivalent counts for token-safe gate handling."""
         categories = self._provenance_categories()
+        unchanged_mirror = self.template_mode and self.results and all(
+            result.get('info', {}).get('mirror_source_unchanged')
+            for result in self.results
+        )
         rows = (
             (
                 'blocking',
@@ -7508,7 +10904,8 @@ class SVGQualityChecker:
             (
                 'introduced',
                 len(categories['introduced']),
-                'advisory; new or changed',
+                ('advisory; mirror: source-authored spellings, workspace unmodified'
+                 if unchanged_mirror else 'advisory; new or changed'),
             ),
             (
                 'inherited',
@@ -7570,7 +10967,7 @@ class SVGQualityChecker:
         """Print project-level communication trace issues."""
         if not self._communication_trace_issues:
             return
-        print("\n[COMMUNICATION TRACE] Contract and Audience move checks")
+        print("\n[COMMUNICATION TRACE] Contract, Audience move, and outline roster checks")
         for severity, message in self._communication_trace_issues:
             print(f"  [{severity.upper()}] {message}")
 
@@ -7617,6 +11014,11 @@ class SVGQualityChecker:
             pretty_kind = self._spec_only_template_kind.title()
             print(f"  {pretty_kind} design_spec.md contract passed.")
         if not errors:
+            if self._template_roster_pages:
+                print(
+                    f"  Roster contract passed "
+                    f"({self._template_roster_pages} declared page(s) matched)."
+                )
             if self._spec_only_template_kind is None:
                 print("  No structural roster issues.")
                 print("  Conventional placeholder-name hints may be declared through "
@@ -7628,6 +11030,8 @@ class SVGQualityChecker:
         if self._aggregate_counts_applied:
             return
         self._aggregate_counts_applied = True
+        self.summary['file_errors'] = self.summary['errors']
+        self.summary['file_warnings'] = self.summary['warnings']
 
         animation_errors = [item for item in self._animation_issues if item[0] == 'error']
         animation_warnings = [item for item in self._animation_issues if item[0] == 'warning']
@@ -7669,6 +11073,9 @@ class SVGQualityChecker:
         self.summary['warnings'] += len(structure_warnings)
         for severity, _msg in self._pptx_structure_issues:
             self.issue_types[f'pptx_structure_{severity}'] += 1
+
+        self.summary['project_errors'] = self.summary['errors'] - self.summary['file_errors']
+        self.summary['project_warnings'] = self.summary['warnings'] - self.summary['file_warnings']
 
     def _print_anchor_value_summary(self):
         """Print anchor comparisons without treating contextual paint/type as drift."""
@@ -7774,8 +11181,12 @@ class SVGQualityChecker:
             f.write("=" * 80 + "\n\n")
             f.write(f"Total files: {self.summary['total']}\n")
             f.write(f"Fully passed: {self.summary['passed']}\n")
-            f.write(f"With warnings: {self.summary['warnings']}\n")
-            f.write(f"With errors: {self.summary['errors']}\n")
+            f.write(f"Files with warnings: {self.summary.get('file_warnings', self.summary['warnings'])}\n")
+            f.write(f"Files with errors: {self.summary.get('file_errors', self.summary['errors'])}\n")
+            if self.summary.get('project_warnings', 0):
+                f.write(f"Project-level warnings: {self.summary['project_warnings']}\n")
+            if self.summary.get('project_errors', 0):
+                f.write(f"Project-level errors: {self.summary['project_errors']}\n")
 
         print(f"\n[REPORT] Check report exported: {output_file}")
 
@@ -7878,8 +11289,13 @@ class SVGQualityChecker:
         payload = {
             'schema': 'ppt-master.svg-quality-report.v1',
             'stage': stage,
+            'canonical_authoring': self.canonical_authoring,
             'target': str(Path(target).resolve()),
-            'source_fingerprint': _quality_source_fingerprint(self.results),
+            'source_fingerprint': (
+                self._roundtrip_source_fingerprint
+                if self._roundtrip_source_fingerprint is not None
+                else _quality_source_fingerprint(self.results)
+            ),
             'summary': dict(self.summary),
             'issue_types': dict(sorted(self.issue_types.items())),
             'categories': {

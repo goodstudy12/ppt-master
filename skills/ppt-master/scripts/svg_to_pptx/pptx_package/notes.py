@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from xml.sax.saxutils import quoteattr
 
 from language_tags import normalize_language_tag
 
@@ -11,6 +12,9 @@ from ..drawingml.utils import (
     text_has_rtl_characters,
     text_uses_rtl,
 )
+
+
+_ATX_HEADING_RE = re.compile(r'^ {0,3}#{1,6}(?:[ \t]+|$)')
 
 
 def markdown_to_plain_text(md_content: str) -> str:
@@ -29,12 +33,12 @@ def markdown_to_plain_text(md_content: str) -> str:
 
     lines: list[str] = []
     for line in md_content.split('\n'):
-        if line.startswith('#'):
-            text = re.sub(r'^#+\s*', '', line).strip()
-            text = strip_inline_bold(text)
+        heading = _ATX_HEADING_RE.match(line)
+        if heading:
+            text = strip_inline_bold(line[heading.end():].strip())
             if text:
                 lines.append(text)
-                lines.append('')
+            lines.append('')
         elif line.strip().startswith('- '):
             item_text = line.strip()[2:]
             item_text = strip_inline_bold(item_text)
@@ -181,18 +185,22 @@ def create_notes_slide_xml(
 </p:notes>'''
 
 
-def create_notes_slide_rels_xml(slide_num: int) -> str:
+def create_notes_slide_rels_xml(
+    slide_num: int,
+    notes_master_target: str,
+) -> str:
     """Create notes slide relationship file XML.
 
     Args:
         slide_num: Slide number.
+        notes_master_target: Package-relative target of the notes master.
 
     Returns:
         Relationship file XML string.
     """
     return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target={quoteattr(notes_master_target)}/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide{slide_num}.xml"/>
 </Relationships>'''
 

@@ -1,16 +1,16 @@
 # 音频旁白与视频导出
 
-[English](../audio-narration.md) | [Chinese](./audio-narration.md)
+[English](../audio-narration.md) | [中文](./audio-narration.md)
 
 ---
 
-PPT Master 可以把演讲者备注转成逐页音频旁白（默认基于 [`edge-tts`](https://github.com/rany2/edge-tts) —— 微软 Edge 的在线神经网络语音；也可配置 ElevenLabs、MiniMax、Qwen TTS、CosyVoice 使用高质量或复刻音色）。Edge、ElevenLabs、MiniMax，以及支持时间戳的 CosyVoice 音色，都会从同一次合成返回的 provider 计时生成逐页 SRT。Qwen 当前 TTS API 不返回时间戳，因此仍只生成音频。音频可继续嵌入 PPTX，供 PowerPoint 使用原生视频导出。
+PPT Master 可以把演讲者备注转成逐页音频旁白，默认基于 [`edge-tts`](https://github.com/rany2/edge-tts)（微软 Edge 的在线神经网络语音），也可配置 ElevenLabs、MiniMax、Qwen TTS、CosyVoice 和 OpenAI，使用高质量或复刻音色。Edge、ElevenLabs、MiniMax，以及支持时间戳的 CosyVoice 音色，都会从同一次合成返回的服务商计时生成逐页 SRT。Qwen 和 OpenAI 只生成音频。音频可继续嵌入 PPTX，供 PowerPoint 使用原生视频导出。
 
 ## 你会得到什么
 
 - 每页一个音频文件，存放于 `<project_path>/audio/`，文件名与 SVG 对齐（`01_cover.mp3`、`02_market_landscape.mp3` …）。
-- 使用 provider 原生计时字幕时，每页还有一个同名字幕文件，与音频一起存放于 `<project_path>/audio/`（`01_cover.srt`、`02_market_landscape.srt` …）。每个文件使用以 `00:00:00,000` 为原点的页内时间轴；provider 的词级或字符级时间戳都会重组为同一套紧凑 cue。
-- 完整生成成功后写出精简的 `<project_path>/audio/manifest.json`，只记录 provider、模型、音频/字幕格式、相关音色参数，以及代替云端 voice ID 原文的 SHA-256 指纹；不包含逐页清单、产物哈希或 API Key，正常生成过程也不会读取它。
+- 使用服务商原生计时字幕时，每页还有一个同名字幕文件，与音频一起存放于 `<project_path>/audio/`（`01_cover.srt`、`02_market_landscape.srt` …）。每个文件使用以 `00:00:00,000` 为原点的页内时间轴；服务商的词级或字符级时间戳都会重组为同一套紧凑 cue。
+- 完整生成成功后写出精简的 `<project_path>/audio/manifest.json`，只记录服务商、模型、音频/字幕格式、相关音色参数，以及代替云端 voice ID 原文的 SHA-256 指纹；不包含逐页清单、产物哈希或 API Key，正常生成过程也不会读取它。
 - 选择旁白 cue 同步时，规范的 `animations.json` 与逐页 SRT 会派生 `narration_animations.json`，让无点击对象动画等待相关字幕 cue；与旁白无关的自定义动画则保留规范配置中的原始计时。两个动画 sidecar 都不存在时，旁白导出不会创建 sidecar，而是继承基础导出的已解析 motion。存在逐页 SRT 时，这些路径都可以生成与最终 PPTX 时间轴一致的 `<project_path>/audio/total.srt`；PowerPoint 导出视频后，`video_subtitles.py` 可把冻结的旁白文本与实际视频音轨对齐，生成交付用外挂字幕。
 - 可选重新导出：在 `exports/` 生成新版 PPTX，每页对应的 `m4a` / `mp3` / `wav` 音频已嵌入到该页，且页面推进时间根据可配置的页前起始下限、音频长度和页尾停留自动设置——无人值守自动播放和视频导出都不用再手动调时间。旁白不会早于页面转场结束时启动。
 - Windows 下可选原生视频导出：`powerpoint_video.py` 把最终带旁白 PPTX 交给 PowerPoint 2016+，并等待其原生 MP4 编码成功或失败。该 raw MP4 保留视觉动画与旁白路径，但 PowerPoint 不保证把原生转场音效或对象动画音效写入视频音轨。
@@ -20,10 +20,10 @@ PPT Master 可以把演讲者备注转成逐页音频旁白（默认基于 [`edg
 
 ## 它是怎么做到的
 
-1. **备注本身就是为 TTS 写的口播稿**。PPT Master 的 notes 规范刻意产出适合朗读的散文——没有 `[过渡]` / `[停顿]` 这种舞台标记，也没有 `要点：` / `时长：` 这种 meta 行——念出来的内容就是页面上的内容。
-2. **AI 替你选音色**。当你提出生成旁白时，AI 根据 deck 的主语言（`zh-CN` / `en-US` / `ja-JP` / `ko-KR` / …）和所选 provider 拉取或解释可用音色，挑出 3–6 个候选，并用当前聊天语言为每个写一句调性说明（如“稳重男声·适合财报”）。语速/风格也会基于 notes 信息密度给出推荐值。
-3. **配置一次确定**。Default Generate 和 Enhance Native 会一次确认 provider、音色、语速、是否嵌入 PPTX，以及是否继续导出视频。Quick 直接采用明确值，并自动补齐未指定的 provider、音色、语速和嵌入方式；只有明确要求直接交付视频时才开启视频导出。
-4. **执行**。Edge、ElevenLabs、MiniMax，以及支持时间戳的 CosyVoice 音色，会依据同一次合成返回的 provider 计时，把每页音频和 SRT 一起写入 `audio/`；Qwen 和显式 CosyVoice 纯音频模式只写音频。完整生成成功后会原子写入 `audio/manifest.json` 记录来源。对于选择旁白 cue 同步的 Generate PPTX，逐页 SRT 与规范自定义动画会让 AI 将当前 SVG 内容组映射到编号后的 SRT cue，并派生无点击的 `narration_animations.json`；与旁白无关的自定义动画保留规范计时，没有动画 sidecar 时则继承基础导出的已解析 motion。随后再导出带音频的 PPTX；存在逐页 SRT 时，才从该 PPTX 读回实际计时并合并。自动视频交付继续调用 PowerPoint 原生编码器，存在 cue 时再完成验收后的混音；显式选择实时放映录制时，则捕获 PowerPoint 实际全屏画面与系统音频、跳过混音，并将交付字幕对齐到验收后的录屏。不支持长音频导入或自动拆分。
+1. **备注本身就是为 TTS 写的口播稿**。PPT Master 的 notes 规范要求 TTS 输入正文不含 `[过渡]` / `[停顿]` 等舞台标记，也没有 `要点：` / `时长：` 等元信息行。脚本将备注口播文本发送给所选服务商。
+2. **AI 替你选音色**。当你提出生成旁白时，AI 根据 deck 的主语言（`zh-CN` / `en-US` / `ja-JP` / `ko-KR` / …），使用所选服务商的音色目录（Edge、ElevenLabs 远程获取；OpenAI 使用静态内置清单；MiniMax、Qwen、CosyVoice 则使用你提供的音色 ID 或文档中的系统音色），挑出 3–6 个候选，并用当前聊天语言为每个写一句调性说明（如“稳重男声·适合财报”）。它还会基于 notes 信息密度推荐语速或沿用服务商默认值。
+3. **配置一次确定**。Default Generate 和 Edit Native PPTX 会一次确认服务商、音色、语速、是否嵌入 PPTX，以及是否继续导出视频。Quick 直接采用明确值，并自动补齐未指定的服务商、音色、语速和嵌入方式；只有明确要求直接交付视频时才开启视频导出。
+4. **执行**。Edge、ElevenLabs、MiniMax，以及支持时间戳的 CosyVoice 音色，会依据同一次合成返回的服务商计时，把每页音频和 SRT 一起写入 `audio/`；Qwen、OpenAI 和显式 CosyVoice 纯音频模式只写音频。完整生成成功后会原子写入 `audio/manifest.json` 记录来源。对于选择旁白 cue 同步的 Generate PPTX，逐页 SRT 与规范自定义动画会让 AI 将当前 SVG 内容组映射到编号后的 SRT cue，并派生无点击的 `narration_animations.json`；与旁白无关的自定义动画保留规范计时，没有动画 sidecar 时则继承基础导出的已解析 motion。随后再导出带音频的 PPTX；存在逐页 SRT 时，才从该 PPTX 读回实际计时并合并。自动视频交付继续调用 PowerPoint 原生编码器，存在 cue 时再完成验收后的混音；显式选择实时放映录制时，则捕获 PowerPoint 实际全屏画面与系统音频、跳过混音，并将交付字幕对齐到验收后的录屏。不支持长音频导入或自动拆分。
 
 字幕保持为外部 SRT 文件：PPT Master 不把字幕嵌入 PPTX，也不烧录进 MP4。自动视频导出委托给本机 Windows PowerPoint，并不是另一套渲染器。
 
@@ -46,8 +46,8 @@ deck 导出后，在聊天里直接说就行：
 
 ```
 你: 给这个 PPT 生成音频
+你: 给这个 deck 生成旁白，并重新导出、把音频嵌入 PPTX
 你: 帮我用日语给这个 deck 配一个温柔女声的旁白
-你: Generate narration for this deck and re-export with audio embedded.
 ```
 
 Generate 路线在最终 Stage 2 把 Narration Audio 的有效结果解析为开启时，
@@ -103,6 +103,12 @@ python3 skills/ppt-master/scripts/notes_to_audio.py <project_path> \
   --voice-id <cosyvoice-voice> \
   --cosyvoice-model cosyvoice-v3-flash
 
+# 2F. 用 OpenAI Realtime 生成 WAV（无 SRT）
+export OPENAI_API_KEY="your-openai-api-key"
+python3 skills/ppt-master/scripts/notes_to_audio.py <project_path> \
+  --provider openai --voice-id marin \
+  --openai-model gpt-realtime-2.1-mini --openai-speed 1
+
 # 3-4. 仅当选择旁白 cue 同步，且逐页 SRT 与规范 animations.json 都存在时，
 #    输出整套 SRT 的指纹，
 #    再对照每页当前 SVG 内容组与 SRT cue，编写
@@ -134,7 +140,7 @@ python3 skills/ppt-master/scripts/svg_to_pptx.py <project_path> \
   --narration-start-floor 0.8 --narration-padding 0.5 \
   --inherit-motion-from "<base_postflight_report>"
 
-# Quick Generate 在所选命令后追加 --quick-generate --with-notes。
+# Quick Generate 在所选命令后追加 --quick-generate（默认启用演讲稿）。
 # 原生导出混音分支存在已解析音效 cue 时，还需在所选导出命令中追加
 # --conversion-trace <final_narrated_trace>；实时放映录制不依赖该 trace 交付声音。
 
@@ -162,38 +168,41 @@ python3 skills/ppt-master/scripts/video_subtitles.py <project_path> \
 ```
 
 发送任何 TTS 请求前，`notes_to_audio.py` 会确认每个 Generate SVG 页面或
-Native Enhance 页面都有可读且非空的逐页备注。缺失或空备注会返回退出码
-`2`；必须先生成这些备注，再重新运行音频生成。
+Edit Native PPTX 输出页面都有可读且非空的逐页备注。缺失或空备注会返回
+退出码 `2`；必须先生成这些备注，再重新运行音频生成。
 
 edge 模式下 `--voice` 是必填项，可用 `--list-voices --locale <locale>` 查看音色。
 Edge 默认同时生成最多 3 页音频/SRT。可用 `--concurrency <N>` 调整；
-排查连接问题时可设为 `--concurrency 1`。云端 provider 仍保持串行。
+串行排查问题时可设为 `--concurrency 1`。云端服务商仍保持串行。
 
 Edge 命令会从同一次流式请求中生成 `audio/<stem>.mp3` 与 `audio/<stem>.srt`。句末标点必定结束一条字幕；单条超过默认 20 个可见字符时，优先在逗号、分号或冒号处拆分，仍然过长才在最近的词边界拆分。可用 `--subtitle-max-chars` 调整上限。相邻字幕最多允许 100 毫秒的计时重叠：后一句起点会移到前一句终点；超过该范围则报错。每页 SRT 使用从零计时的页内时间基准，并保留 Edge `WordBoundary` 的实际时间（包括首条字幕前的静音）。
 
-MiniMax 会在同一次非流式 T2A 请求中获取词级字幕并下载返回的 JSON 时间戳。ElevenLabs 使用 `/with-timestamps` 接口，从同一 JSON 响应读取音频和原文字符级对齐。CosyVoice 开启 HTTP 流式响应与 `word_timestamp_enabled`，再使用同次合成返回的完整音频 URL 和词级时间戳。四条 provider 原生计时路径统一使用标点优先、受 `--subtitle-max-chars` 约束的重组逻辑，并原子发布通过校验的音频/SRT 对；整理后的紧凑 cue 用于语义动画映射。
+MiniMax 会在同一次非流式 T2A 请求中获取词级字幕并下载返回的 JSON 时间戳。ElevenLabs 使用 `/with-timestamps` 接口，从同一 JSON 响应读取音频和原文字符级对齐。CosyVoice 开启 HTTP 流式响应与 `word_timestamp_enabled`，再使用同次合成返回的完整音频 URL 和词级时间戳。四条服务商原生计时路径统一使用标点优先、受 `--subtitle-max-chars` 约束的重组逻辑，并原子发布通过校验的音频/SRT 对；整理后的紧凑 cue 用于语义动画映射。
 
 CosyVoice 的时间戳能力取决于模型和音色组合：`cosyvoice-v3.5-plus`、`cosyvoice-v3.5-flash`、`cosyvoice-v3-plus`、`cosyvoice-v3-flash`、`cosyvoice-v2` 的复刻音色支持，[CosyVoice 音色清单](https://help.aliyun.com/zh/model-studio/cosyvoice-voice-list)里明确标记支持时间戳的系统音色也支持。模型与音色家族必须匹配。如果所选音色不能返回计时，而且明确只需要音频，可传入 `--cosyvoice-audio-only`。
 
 Qwen 当前 TTS 的 HTTP 与实时响应都只返回音频，不含词级或字符级对齐。PPT Master 因此保留 Qwen 纯音频路径，不用理论时长估算 SRT。需要逐页字幕时，请选择 Edge、ElevenLabs、MiniMax 或支持时间戳的 CosyVoice 音色。
+
+OpenAI 输出 PCM16、单声道、24 kHz WAV，不生成逐页 SRT 或估算字幕。发布该页前，脚本会比较服务商最终音频转写与备注口播文本；这项检查验证文本一致性，不能独立证明每个实际发音正确，真实冒烟仍需试听。配置、转写验收、失败行为，以及图片中转站密钥共存示例，见 [`narration.md` 的 OpenAI Realtime 旁白说明](../../skills/ppt-master/scripts/docs/narration.md#openai-realtime-narration)。
 
 ### 服务商能力与参数选择
 
 | 服务商 | 逐页 SRT | 原始计时 | 当前默认裁决 |
 |---|---|---|---|
 | Edge | 支持 | 词级 | 保留所选神经网络音色与 `+0%`；只有 notes 密度确实需要时才小幅调速。 |
-| ElevenLabs | 支持 | 原文字符级对齐 | 保留 `eleven_multilingual_v2` 与 `mp3_44100_128`，适合稳定长文旁白。显式调速使用 `--elevenlabs-speed 0.7-1.2`；`eleven_v3` 表现力更强但波动更大，Flash v2.5 更偏延迟与成本。 |
+| ElevenLabs | 支持 | 原文字符级对齐 | 默认使用 `eleven_multilingual_v2` 与 `mp3_44100_128`。显式调速使用 `--elevenlabs-speed 0.7-1.2`。 |
 | MiniMax | 支持 | 词级 | 保留现有 `speech-2.8-hd`、32 kHz 单声道 MP3 默认值，除非所选音色或交付目标另有要求。 |
-| Qwen | 不支持 | 当前 TTS 响应无计时 | 保留稳定版 `qwen3-tts-flash`；单语 deck 明确指定 `--qwen-language-type`。当前接口固定返回 WAV，不提供格式、采样率或数值语速控制；Instruct 模型仍可通过指令控制表达。不为了不存在的时间戳盲目换模型。 |
+| Qwen | 不支持 | 当前 TTS 响应无计时 | 默认使用 `qwen3-tts-flash`；单语 deck 明确指定 `--qwen-language-type`。当前接口固定返回 WAV，不提供格式、采样率或数值语速控制；Instruct 模型仍可通过指令控制表达。不为了不存在的时间戳盲目换模型。 |
 | CosyVoice | 有条件支持 | 词级 | 保留兼容系统音色的 `cosyvoice-v3-flash` 与 24 kHz MP3 默认值。复刻/设计音色使用其所属模型；v3.5 音色必须显式选择匹配的 v3.5 模型。 |
+| OpenAI | 不支持 | 输出转写不含字幕计时 | 默认 `gpt-realtime-2.1-mini`、24 kHz 单声道 WAV、语速 `1`。参数与验收见 [OpenAI 后端契约](../../skills/ppt-master/scripts/docs/narration.md#openai-realtime-narration)。 |
 
-CLI 会在发送请求前拒绝超出范围的 ElevenLabs stability/similarity/style、`0.7-1.2` 以外的 ElevenLabs 语速，以及不符合 provider 官方范围的 CosyVoice 音量、语速、音高或采样率。
+CLI 会在发送请求前拒绝超出范围的 ElevenLabs stability/similarity/style、`0.7-1.2` 以外的 ElevenLabs 语速，以及不符合服务商官方范围的 CosyVoice 音量、语速、音高或采样率。
 
 以上裁决依据当前 [ElevenLabs 带时间戳语音接口](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)、[ElevenLabs 模型指南](https://elevenlabs.io/docs/overview/capabilities/text-to-speech)、[Qwen TTS API](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api) 与 [Qwen-Audio-TTS/CosyVoice HTTP API](https://help.aliyun.com/en/model-studio/cosyvoice-tts-http-api)。阿里云目前建议 CosyVoice HTTP 使用北京地域的 workspace 专属域名；有该域名时通过 `--cosyvoice-base-url` 传入，旧域名仍可用。
 
 阿里云当前的 [TTS 模型选型指南](https://www.alibabacloud.com/help/en/model-studio/tts-model/)建议新建的预置/复刻音色工作流优先考虑 Qwen-Audio 3.0。但这些模型使用 Qwen-Audio-TTS/CosyVoice API 和另一套音色契约，仍不返回时间戳。因此 PPT Master 不会静默替换兼容的 `qwen3-tts-flash` 默认值；只有确实为了音质迁移时，才显式更换模型及其匹配音色，而不是为了字幕能力盲目迁移。
 
-`audio/` 是唯一的当前旁白集，来源由 manifest 记录，因此默认不创建 provider 子目录。重新生成前，脚本会移除过期的 `manifest.json` 与 `total.srt`；仅生成音频的 provider 还会移除同名旧逐页 SRT。只有明确需要保留另一套 provider 结果时，才使用单独的显式输出目录。
+`audio/` 是唯一的当前旁白集，来源由 manifest 记录，因此默认不创建服务商子目录。重新生成前，脚本会移除过期的 `manifest.json` 与 `total.srt`；仅生成音频的服务商会在该页成功后才移除同名旧逐页 SRT。后续页面失败不会回滚前面已成功的页面，只有整份页面清单全部成功才发布 manifest。只有明确需要保留另一套服务商结果时，才使用单独的显式输出目录。
 
 选择旁白 cue 同步且存在规范自定义动画时，`narration_timing.json` 与只读的 `animations.json` 刻意分离：前者记录整套有序 SRT 的 SHA-256、可选的旁白起始下限、页尾 padding、有序 SVG 组 ID 和可选的 1-based cue 编号。`narration_sync.py animations` 会拒绝过期的 SRT 指纹，用当前 SVG 校验组 ID，并把 PowerPoint 支持的字段写入派生的 `narration_animations.json`。与 cue 绑定的动画使用和嵌入音频相同的页前起始下限；未绑定 cue 的标题或装饰动画保留规范相对时间。包含 `effects[]` 的分组仍只映射一条 cue：第一条有效动画行锚定该 cue，后续动画行保留相对延迟。与旁白无关的自定义动画直接使用规范 `animations.json`；没有 sidecar 时继承基础报告的已解析 motion。`narration_sync.py subtitles` 从最终 PPTX 读取真实页面关系顺序、毫秒级转场、旁白延迟与页面推进时间，因此 `total.srt` 使用原生 PPTX 时间轴。相对 `--pptx` 路径按 `<project_path>` 解析。
 
@@ -227,13 +236,19 @@ python3 skills/ppt-master/scripts/notes_to_audio.py --provider elevenlabs --list
 
 MiniMax、Qwen 与 CosyVoice 使用 `--voice-id` 传入对应平台的系统音色或复刻音色 ID。声音复刻本身先在对应平台控制台 / API 中完成，`notes_to_audio.py` 使用得到的 voice ID 生成逐页旁白。
 
-进入 PPTX 的旁白音频必须是 PowerPoint 可靠格式：`m4a`（AAC）、`mp3` 或 `wav`。内置生成路径默认使用 `mp3`；如果 provider 产出 `pcm`、`opus` 或 `flac`，需要先转码再嵌入。
+OpenAI 使用内置音色名称或录音复刻的自定义音色 ID（`voice_...`）作为 `--voice-id`。以下命令离线列出内置清单，无需密钥：
+
+```bash
+python3 skills/ppt-master/scripts/notes_to_audio.py --provider openai --list-voices
+```
+
+进入 PPTX 的旁白音频必须是 PowerPoint 可靠格式：`m4a`（AAC）、`mp3` 或 `wav`。Edge 默认使用 `mp3`；Qwen 和 OpenAI 输出 `wav`。其他服务商若产出裸 `pcm`、`opus` 或 `flac`，需要先转码再嵌入。
 
 ## 使用复刻音色
 
-四个云端 provider —— **ElevenLabs**、**MiniMax**、**Qwen**、**CosyVoice** —— 都支持用一段较短的音频样本复刻一个新音色，再用这个音色合成新语音。只要你能拿到 `voice_id`，PPT Master 就能用这个音色把整份 deck 念出来。（`edge` 不支持复刻。）
+已支持的五个云端服务商 —— **ElevenLabs**、**MiniMax**、**Qwen**、**CosyVoice**、**OpenAI** —— 都支持用一段较短的音频样本复刻一个新音色，再用这个音色合成新语音。PPT Master 可使用这五家服务商的复刻 `voice_id`。Edge 不支持复刻。OpenAI 用文字描述设计的音色只能在 GPT-Live 中使用，本后端无法使用。
 
-**职责切分**：声音复刻本身在 provider 的控制台或 API 完成——你上传一段样本（一般 10 秒到几分钟的干净录音），平台给你返回一个 `voice_id`。PPT Master 在*消费*侧：拿到 `voice_id` 后用这个音色逐页朗读备注。PPT Master 不会把你的样本上传到任何地方。
+**职责切分**：声音复刻本身在服务商的控制台或 API 完成——你上传一段样本（一般 10 秒到几分钟的干净录音），平台给你返回一个 `voice_id`。PPT Master 在*消费*侧：拿到 `voice_id` 后用这个音色逐页朗读备注。PPT Master 不会把你的样本上传到任何地方。
 
 | 服务商 | 复刻入口 | 样本时长 |
 |---|---|---|
@@ -241,6 +256,7 @@ MiniMax、Qwen 与 CosyVoice 使用 `--voice-id` 传入对应平台的系统音�
 | MiniMax | [platform.minimaxi.com](https://platform.minimaxi.com) → 语音克隆 | 10 秒 – 5 分钟 |
 | Qwen TTS | [DashScope 控制台](https://dashscope.console.aliyun.com) → 语音合成 → 声音复刻 | 10 秒 – 5 分钟 |
 | CosyVoice | [DashScope 控制台](https://dashscope.console.aliyun.com) → 语音合成 → 音色复刻 | 10 秒 – 5 分钟 |
+| OpenAI | [Custom voices API](https://developers.openai.com/api/docs/guides/custom-voices)——录音复刻仅限符合资格的客户，并需录制授权语 | 至少 5 秒语音，不超过 60 秒 |
 
 **复刻完之后怎么用** —— 在聊天里告诉 AI 即可，AI 会跳过音色推荐环节直接用你的 `voice_id`：
 
@@ -257,14 +273,14 @@ python3 skills/ppt-master/scripts/notes_to_audio.py <project_path> \
   --minimax-model speech-2.8-hd
 ```
 
-把 `--provider minimax` 换成 `elevenlabs` / `qwen` / `cosyvoice` 就能切到对应平台；`--voice-id` 接收复刻音色和接收系统音色的方式完全一样。
+把 `--provider minimax` 换成 `elevenlabs` / `qwen` / `cosyvoice` / `openai` 就能切到对应平台；`--voice-id` 接收复刻音色和接收系统音色的方式完全一样。
 
 **注意**：
 
-- **授权** —— 只复刻你自己拥有的、或拿到了明确授权的声音。每个 provider 的服务条款都禁止冒用他人声音。
-- **语言覆盖** —— 复刻出来的音色会继承说话人的口音。对中英混合等多语 deck，建议挑一个对你样本语言组合处理较好的 provider；ElevenLabs `eleven_multilingual_v2` 和 CosyVoice 通常最宽容。
-- **字幕能力** —— ElevenLabs 复刻音色和受支持的 CosyVoice 复刻音色可以生成 provider 原生计时 SRT；Qwen 复刻音色在当前 API 下仍只生成音频。
-- **服务商保留策略** —— 只要该音色仍存在于你的 provider 账户中，就可以继续复用对应 `voice_id`；保留、删除与过期规则以各平台政策为准。
+- **授权** —— 只复刻你自己拥有的、或拿到了明确授权的声音。每个服务商的服务条款都禁止冒用他人声音。
+- **语言覆盖** —— 检查所选模型支持的语言，整份生成前先试听覆盖 deck 语言组合的样本。
+- **字幕能力** —— ElevenLabs 复刻音色和受支持的 CosyVoice 复刻音色可以生成服务商原生计时 SRT；Qwen 与 OpenAI 复刻音色仍只生成音频。
+- **服务商保留策略** —— 只要该音色仍存在于你的服务商账户中，就可以继续复用对应 `voice_id`；保留、删除与过期规则以各平台政策为准。
 
 ## 依赖
 
@@ -272,7 +288,7 @@ python3 skills/ppt-master/scripts/notes_to_audio.py <project_path> \
 python3 -m pip install edge-tts
 ```
 
-已写入 `skills/ppt-master/requirements.txt`。`edge-tts` 调用微软的在线 TTS 服务，**生成时**需要联网；生成后的音频是本地文件，PowerPoint 播放和视频导出都不依赖网络。云端 TTS provider 不需要额外 Python 包，直接通过 HTTPS 调用；API Key 可以设在当前 shell 环境中，也可以按 `.env.example` 写入 `.env`。
+已写入 `skills/ppt-master/requirements.txt`。`edge-tts` 调用微软的在线 TTS 服务，**生成时**需要联网；生成后的音频是本地文件，PowerPoint 播放和视频导出都不依赖网络。云端 TTS 不新增依赖项：OpenAI 使用 `edge-tts` 已间接安装的 `aiohttp` 连接 Realtime WebSocket，其他云端后端通过 HTTPS 调用。密钥配置见 [`narration.md`](../../skills/ppt-master/scripts/docs/narration.md#openai-realtime-narration) 和 `.env.example`。
 
 自动 MP4 导出不增加 Python 依赖，但要求 Windows PowerPoint 2016+ 与 Windows PowerShell；macOS 或没有兼容 PowerPoint 的机器保留带旁白 PPTX，改用手动导出。
 
@@ -315,12 +331,13 @@ python3 skills/ppt-master/scripts/powerpoint_video.py \
 
 命令使用录制的计时和旁白，默认输出 1080p/30fps，并在 PowerPoint 明确成功或失败后才返回。嵌入音频作为逐页旁白播放，页面自动推进时间控制视频节奏。`--recorded-narration` 会拒绝 `on-click` 对象动画，因为 PPT Master 不生成对象级点击计时。
 
-即使 `animations.json` 和 PPTX package 校验通过，PowerPoint 的 raw MP4
+即使 `animations.json` 和 PPTX 包校验通过，PowerPoint 导出的原始 MP4
 也不保证包含附着在转场或 Animation Pane 行上的声音。Generate 项目的最终
-narrated trace 含这些 cue 时，按上面的命令运行 `video_sound_mix.py`：原生声音
-仍保留在可编辑 PPTX 中，视觉视频流原样复制，旁白保持 unity，提示音先降增益再
-与旁白混合，最终经过峰值限幅，并输出独立 SFX stem 与机器可读验收回执。字幕应
-基于 mixed MP4 对齐，而不是 raw 中间产物。
+带旁白转换轨迹（trace）含这些 cue 时，按上面的命令运行 `video_sound_mix.py`：
+原生声音仍保留在可编辑 PPTX 中，视觉视频流原样复制，旁白保持原始音量
+（0 dB），提示音先降增益再与旁白混合，最终经过峰值限幅，并输出独立的音效轨
+（SFX stem）与机器可读验收回执。字幕应基于混音后的 MP4 对齐，而不是原始中间
+产物。
 
 ### 录制 PowerPoint 实时放映
 

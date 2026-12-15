@@ -12,11 +12,11 @@ import re
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
-from pptx_effects import unsupported_effect_metadata
+from pptx_effects import native_effect_metadata, unsupported_effect_metadata
 from pptx_shapes.formula import OOXML_COORDINATE_MAX
 
 from .color_resolver import COLOR_TAGS, ColorPalette, resolve_color
-from .emu_units import NS, emu_to_px, fmt_num, format_ooxml_alpha
+from .emu_units import NS, Xfrm, emu_to_px, fmt_num, format_ooxml_alpha, ooxml_bool
 
 
 _OOXML_INTEGER_RE = re.compile(r"[+-]?\d+")
@@ -57,8 +57,15 @@ class EffectResult:
     metadata: tuple[tuple[str, str], ...] = ()
 
     @classmethod
-    def unsupported(cls, reason: str) -> "EffectResult":
-        return cls(metadata=tuple(unsupported_effect_metadata(reason).items()))
+    def unsupported(
+        cls,
+        reason: str,
+        effect_container: ET.Element | None = None,
+    ) -> "EffectResult":
+        metadata = unsupported_effect_metadata(reason)
+        if effect_container is not None:
+            metadata.update(native_effect_metadata(effect_container))
+        return cls(metadata=tuple(metadata.items()))
 
 
 def unsupported_target_effect_metadata(
@@ -86,9 +93,20 @@ def unsupported_target_effect_metadata(
         )
     if not effect_names:
         return {}
-    return unsupported_effect_metadata(
+    metadata = unsupported_effect_metadata(
         f"unsupported-effect-target:{target}:" + ",".join(effect_names)
     )
+    containers = [
+        child
+        for child in sp_pr
+        if isinstance(child.tag, str)
+        and _local_name(child) in _EFFECT_CONTAINER_NAMES
+    ]
+    if len(containers) == 1 and containers[0].tag.startswith(
+        _DRAWINGML_TAG_PREFIX
+    ):
+        metadata.update(native_effect_metadata(containers[0]))
+    return metadata
 
 
 def convert_effects(
@@ -98,6 +116,7 @@ def convert_effects(
     id_prefix: str = "fx",
     id_seq: list[int] | None = None,
     target_rotation_degrees: float = 0.0,
+    target_transforms: tuple[Xfrm, ...] = (),
 ) -> EffectResult:
     """Return one supported filter or blocking metadata for source effects."""
     if sp_pr is None:
@@ -122,7 +141,10 @@ def convert_effects(
             f"invalid-effect-container-namespace:{container_name}"
         )
     if container_name == "effectDag":
-        return EffectResult.unsupported("unsupported-effect-container:effectDag")
+        return EffectResult.unsupported(
+            "unsupported-effect-container:effectDag",
+            container,
+        )
     effects = [
         child
         for child in container
@@ -133,7 +155,8 @@ def convert_effects(
     names = [child.tag.split("}", 1)[-1] for child in effects]
     if len(effects) != 1:
         return EffectResult.unsupported(
-            "multiple-effects:" + ",".join(names)
+            "multiple-effects:" + ",".join(names),
+            container,
         )
 
     effect = effects[0]
@@ -151,18 +174,22 @@ def convert_effects(
             if unsupported_attributes:
                 return EffectResult.unsupported(
                     "unsupported-effect-attributes:outerShdw:"
-                    + ",".join(unsupported_attributes)
+                    + ",".join(unsupported_attributes),
+                    container,
                 )
-            primitives = _outer_shadow(effect, palette)
+            transforms = target_transforms or (Xfrm(rot=target_rotation_degrees),)
+            primitives = _outer_shadow(effect, palette, transforms)
         elif effect_name == "glow":
             primitives = _glow(effect, palette)
         else:
             return EffectResult.unsupported(
-                f"unsupported-effect:{effect_name}"
+                f"unsupported-effect:{effect_name}",
+                container,
             )
     except (OverflowError, TypeError, ValueError) as exc:
         return EffectResult.unsupported(
-            f"invalid-effect:{effect_name}:{exc}"
+            f"invalid-effect:{effect_name}:{exc}",
+            container,
         )
 
     if id_seq is None:
@@ -343,7 +370,7 @@ def _unsupported_outer_shadow_attributes(
     return tuple(sorted(unsupported))
 
 
-def _direction_offset(elem: ET.Element) -> tuple[float, float]:
+def _direction_offset(elem: ET.Element, transforms: tuple[Xfrm, ...]) -> tuple[float, float]:
     """Read dir / dist into (dx, dy) px."""
     direction_units = _effect_integer(
         elem,
@@ -358,6 +385,15 @@ def _direction_offset(elem: ET.Element) -> tuple[float, float]:
         maximum=OOXML_COORDINATE_MAX,
     )
     direction_deg = direction_units / 60000.0
+    if not ooxml_bool(elem.get("rotWithShape"), default=True):
+        # A fixed page direction must become a local SVG user-space vector.
+        # Undo each wrapper's rotation then its reflections, outermost first.
+        for xfrm in transforms:
+            direction_deg -= xfrm.rot
+            if xfrm.flip_h:
+                direction_deg = 180 - direction_deg
+            if xfrm.flip_v:
+                direction_deg = -direction_deg
     dist_px = emu_to_px(dist_emu)
     rad = math.radians(direction_deg)
     return dist_px * math.cos(rad), dist_px * math.sin(rad)
@@ -375,8 +411,9 @@ def _blur_radius(elem: ET.Element, attr: str) -> float:
 def _outer_shadow(
     elem: ET.Element,
     palette: ColorPalette | None,
+    transforms: tuple[Xfrm, ...],
 ) -> str:
-    dx, dy = _direction_offset(elem)
+    dx, dy = _direction_offset(elem, transforms)
     blur = _blur_radius(elem, "blurRad")
     dx_token = fmt_num(dx, 8)
     dy_token = fmt_num(dy, 8)

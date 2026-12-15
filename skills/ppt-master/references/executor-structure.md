@@ -2,100 +2,41 @@
 
 # Executor Shape Composition Grammar
 
-Runtime grammar for Slide-local qualitative relationships built from editable shapes; it is not a diagram/template catalog.
+Runtime grammar for Slide-local qualitative relationships built from native editable shapes (not a diagram catalog and unrelated to `pptx_structure.mode: structured`). Loaded in the Executor bundle; apply alongside [`topology-assembly.md`](./topology-assembly.md) on every `topology=yes` page.
 
-**Load**: Default and Quick read this grammar once with their fixed construction
-bundle before all SVG authoring and reuse it for every per-page decision. Loading
-the grammar does not select `Structure=yes` or create a geometry quota.
-
-**Hard rule — no Structure catalog**: never recall or resolve `structure/<key>`. Compose from authoritative content, §IX relationships, the communication move, and the active visual system.
-
-**Hard rule — not structured PPTX**: this branch owns Slide-local geometry. [`executor-structured.md`](./executor-structured.md) independently owns reusable Master/Layout/placeholders under `pptx_structure.mode: structured`; neither implies the other.
-
----
+- **No Structure catalog**: never look up `structure/<key>`; derive geometry from content, §IX `Relationships`, and the active visual system.
+- **Model boundary**: value-driven geometry (including date/duration Gantt bars) routes to `executor-chart.md`; row × column grids route to `executor-table.md`.
 
 ## 1. Relationship Atoms
 
-| Atom | Meaning | Encode with |
-|---|---|---|
-| `order` | Sequence, progression, or rank | Position, numbering, direction, shared path |
-| `link` | Dependency, exchange, influence, transition | Proximity/alignment when unmistakable; otherwise an edge |
-| `parent` | One unit governs or decomposes into children | Branching, indentation, nesting, scale |
-| `membership` | Units belong to a group, stage, lane, or region | Containment, shared field, band, repetition |
-| `contrast` | Peers, states, options, or positions compare | Shared baseline, opposing regions, parallel framing |
-| `overlap` | Units share a meaningful subset or duty | Intersecting regions plus a clear common area |
+Resolve topology from active atoms **before** choosing contours:
 
-Combine atoms as needed; never force a named business model. Numbers used only as labels do not create a chart. Value-derived position/length/angle/area/radius/width/color routes to [`executor-chart.md`](./executor-chart.md); row-header × column-header facts route to [`executor-table.md`](./executor-table.md). Qualitative lanes use this grammar, but date/duration-driven task-bar `x`/`width` is Gantt Chart geometry.
+| Atom | Meaning | Visual encoding | Topology variables |
+|---|---|---|---|
+| `order` | Sequence, progression, rank | Position, numbering, direction, shared path | Open/closed; straight/bent/stepped/switchback/coiled; rising/falling/level; turns & milestones |
+| `link` | Dependency, exchange, influence | Proximity/alignment when obvious, else edge | Direct, hub, chain, split, merge, exchange, feedback — fewest needed edges |
+| `parent` | Governance, decomposition | Branching, indentation, nesting, scale | Root, depth, sibling fan-out and weight |
+| `membership` | Group, lane, stage, region | Containment, shared field, band, repetition | Enclose, band, lane, cluster, nest; content sets occupancy |
+| `contrast` | Peers, options, before/after | Shared baseline, opposing/parallel fields | Semantic axes/baselines, counterweight, divergence, state boundary |
+| `overlap` | Shared subset or duty | Intersecting regions + clear common area | Paired/chained/layered intersections with legible owners and common area |
 
----
+When multiple atoms combine, decide how their topologies interact (shared field, nesting, parallel runs, orthogonal overlay, or intersection) preserving each atom's ownership and reading direction. Never invent equal shapes, mirroring, radial symmetry, or closure solely for balance.
 
 ## 2. Shape Roles and Operations
 
-| Role | Job |
-|---|---|
-| `field` | Page/local region where a relationship operates |
-| `node` | Semantic unit, state, actor, item, or group; may punctuate a drawn carrier as a stop, turn, junction, or bridge |
-| `spine` | Explicit/implied scaffold or continuous carrier establishing reading direction |
-| `edge` | Necessary semantic connection, branch, dependency, or transition |
-| `label` | Text/evidence attached directly or by a non-relational leader/tether to a node, edge, region, or relationship |
-| `garnish` | Non-semantic accent added after the relationship works |
-
-| Operation | Job |
-|---|---|
-| `repeat` | Create peers from one visual family; clone the full contour only when their structural states match |
-| `arrange` | Establish order, alignment, rhythm, rank, comparison |
-| `transform` | Vary scale, rotation, crop, fill, emphasis, or entry/continuation/turn/terminal port state meaningfully |
-| `connect` | Add an edge when layout/containment is insufficient |
-| `region` | Partition, contain, intersect, band, or layer fields |
-| `attach` | Bind labels, badges, annotations, or evidence to an owner |
-
-**Hard rule — realization enters the construction gate**: Decide whether each
-role is implicit/direct content or drawn geometry. Every drawn field, spine,
-node carrier, or edge follows [`native-shape-authoring.md`](./native-shape-authoring.md)
-§§1–2.1: contour before encoding → simplest exact native form → independent
-compound → required Boolean → necessary freeform. Text styling cannot replace
-required geometry; implicit/direct roles need no container. Decoration cannot
-invent a relationship.
-
----
+- **Roles**: `field` (operating region) · `node` (semantic unit/stop/junction) · `spine` (directional scaffold) · `edge` (needed semantic connector) · `label` (attached copy/evidence) · `garnish` (removable accent).
+- **Operations**: `repeat` (matching peers) · `arrange` (order/alignment/rank) · `transform` (meaningful scale/rotation/fill/port change) · `connect` (edge when layout alone is insufficient) · `region` (partition/contain/intersect) · `attach` (bind labels/evidence).
+- **Construction gate**: decide per role whether direct/implicit content or drawn geometry serves best; materialize every drawn shape via [`native-shape-authoring.md`](./native-shape-authoring.md) §§1–2.1 (exact native primitive/preset → compound siblings → Boolean → necessary freeform).
 
 ## 3. Construction Order
 
-Choose the field and map required atoms, then follow:
-
-**Mandatory — spine/topology → nodes → connectors → labels → garnish**:
-
-| Layer | Completion evidence |
-|---|---|
-| `spine` | Entry, direction, and organizing path are clear; reversal, cycle, split/merge, or stage change reshapes a continuous carrier before node placement |
-| `nodes` | Every required unit has one home and intentional weight; each is direct content or a §2-approved carrier; carrier-crossing nodes intentionally continue, stop, turn, join, or bridge its visible path |
-| `connectors` (`edge`) | Only unresolved semantic links become edges; route/source/target is clear; every drawn edge passes §2 |
-| `labels` | Copy and caveats visibly attach directly or by leader/tether to what they explain; when a node has multiple text roles, cue → claim/value → support → note remains perceptibly descending and absent roles stay absent |
-| `garnish` | Removing accents leaves all meaning intact |
-
-**Hard rule — relationship before styling**: establish atoms, field, spine, nodes, and necessary edges before palette, type, effects, or containers. Prefer containment, alignment, baselines, and proximity; add lines/Connectors only for real edges, never to make a page look process-like.
-
-**Default — visible structural composition (may override for naked-text
-rhythm/style)**: Make one relationship-bearing field, spine, node carrier, or
-directional shape the page-scale move; never add geometry merely because
-Structure is `yes`. When drawn roles interact, resolve relationship-bearing
-parent contour/direction → contact → joint or intentional void →
-z-order/occlusion → canvas-edge behavior before labels/garnish. Skip
-inapplicable operations; implicit/direct roles remain container-free.
-
----
+Build strictly in order: **`spine` → `nodes` → `connectors` → `labels` → `garnish`** — establish topology and contacts before styling, palette, or containers. When units share a parent silhouette, radial hub, or cut seam, lock the shared contour, contact geometry, gap/cutout, and z-order before placing copy or garnish.
+- `spine`: clear entry, direction, and path bends/cycles.
+- `nodes`: clear home and visual weight per unit.
+- `connectors`: draw edges only for links alignment/containment cannot carry.
+- `labels`: unambiguously attached to their owner with clear descending text hierarchy.
+- `garnish`: removing it leaves all meaning intact.
 
 ## 4. Validation
 
-| Check | Pass condition |
-|---|---|
-| Coverage | Every authoritative atom is visible; none was invented |
-| Reading path | Entry, progression, hierarchy, and endpoint are unambiguous |
-| Roles | Nodes/edges have one duty; garnish carries no meaning |
-| Attachment | Labels/evidence belong to the correct node, edge, or region |
-| Removal | Without color/effects/icons/garnish, placement still communicates |
-| Fidelity | All required units, qualifiers, values, and caveats remain |
-| Construction | Drawn roles pass §2; implicit/direct roles need no carrier; freeform follows failed exact-native/independent-compound/Boolean routes |
-| Composition | Every used contact, void, overlap, cutout, occlusion, or canvas-edge crossing maps to an atom/role or remains removable garnish; none obscures ownership or reading path |
-
-Load Chart/Table branches independently for embedded objects. Keep one dominant reading path while allowing secondary atoms whose ownership stays clear.
+Verify before leaving the page: (1) every authoritative atom is visible and none invented; (2) reading path and endpoint are unambiguous; (3) nodes/edges have clear duties and labels attach unmistakably; (4) removing color/effects/garnish still communicates the relationship; (5) all qualifiers and values survive intact.

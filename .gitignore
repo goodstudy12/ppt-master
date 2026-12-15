@@ -127,6 +127,8 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
+.venv-*/
 ENV/
 build/
 develop-eggs/
@@ -190,6 +192,7 @@ skills/ppt-master/templates/brands/*/exports/
 skills/ppt-master/templates/decks/*/exports/
 skills/ppt-master/templates/layouts/*/exports/
 
-# Local Serena state and task evidence
+# Personal template library (preserved across repository updates)
+/skills/ppt-master/templates/local/
 /.serena/
 /evidence/
